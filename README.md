@@ -144,6 +144,6 @@ is an external dependency only for rebuilding the endpoints. Raw records,
 analysis code and the typesetting source suffice to check the paper.
 The [byline](manuscript/byline.tex) supplies the ordered names,
 affiliations, postal codes, email addresses and journal statements
-for the article and submission metadata. Qicheng Xu is the
+for the article and submission metadata. Chenxi Li is the
 corresponding author. The complete public artifact is hosted at
 https://github.com/Chuyuuuu/Rill4-artifact.

@@ -17,7 +17,7 @@
 % Keep a heading's PDF destination in the same column as its first lines.
 \newcommand{\KeepSectionAnchor}{%
   \par\penalty0\relax
-  \ifdim\dimexpr\pagegoal-\pagetotal\relax<3\baselineskip
+  \ifdim\dimexpr\pagegoal-\pagetotal\relax<5\baselineskip
     \newpage
   \fi}
 \AddToHook{cmd/section/before}{\KeepSectionAnchor}

@@ -11,7 +11,7 @@ queue sampling. All 448 transfers completed.
 On a session-only trigger we saved the earliest pending lane
 deadline $t_L$ and matched UDP writes to peer records by lane
 and packet number. For a successful write returning at
-$u<t_L$, $t_L-u$ measures the advance at kernel acceptance
+$t_w<t_L$, $t_L-t_w$ measures the advance at kernel acceptance
 relative to the pending lane deadline. It is an upper bound if
 an intervening arrival would have triggered Path sooner. We
 logged sender decisions and sampled all four queues at nominal

@@ -92,8 +92,8 @@ twelve conditions, using 32 rounds.}
 A carries IPv4 and B carries IPv6. Each link provides
 24\mbps{} per direction with a 1,500-byte MTU. In Shared and
 Shared 5 the families use one pair of queues. For one-way
-delay $d$ in seconds and rate $r$ in bit/s, each queue holds
-$\lceil (d+0.060)r/(8\cdot1500)\rceil$ frames, allowing 60\ms{}
+propagation delay $\eta$ in seconds and configured link rate $\mu$ in bit/s, each queue holds
+$\lceil (\eta+0.060)\mu/(8\cdot1500)\rceil$ frames, allowing 60\ms{}
 beyond propagation for full frames. Smaller packets and
 timer granularity affect service~\cite{netem}.
 Section~\ref{sec:route} varies this limit independently.
@@ -138,16 +138,16 @@ traffic changes. Timeouts were 30\,s for the primary and
 workload studies, 45\,s for the other original series and
 105\,s for the new guest tests.
 
-For arms $x,y$, condition $p$ and round $b$, let $g_{bpx}$ denote
-goodput and $d_{bp}=\log(g_{bpx}/g_{bpy})$. The summary \mbox{percentage} for
-$P$ conditions and $B$ rounds is
+For arms $\alpha,\alpha'$, condition $k$ and round $\omega$, let $\gamma_{\omega k\alpha}$ denote
+goodput and $\xi_{\omega k}=\log(\gamma_{\omega k\alpha}/\gamma_{\omega k\alpha'})$. The summary \mbox{percentage} for
+$K$ conditions and $\Omega$ rounds is
 \begin{equation}
  \label{eq:estimand}
-  100\left[\exp\left(\frac{1}{B}\sum_b\frac{1}{P}
-                      \sum_p d_{bp}\right)-1\right].
+  100\left[\exp\left(\frac{1}{\Omega}\sum_{\omega=1}^{\Omega}\frac{1}{K}
+                      \sum_{k=1}^{K} \xi_{\omega k}\right)-1\right].
 \end{equation}
 Conditions receive equal weight and comparisons stay paired
-within rounds~\cite{geomean,benchmark}. Positive values favor $x$.
+within rounds~\cite{geomean,benchmark}. Positive values favor $\alpha$.
 
 We resample whole rounds 20,000 times for pointwise 95\%
 percentile intervals, assuming exchangeability. Grouping

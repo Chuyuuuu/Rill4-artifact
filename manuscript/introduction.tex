@@ -1,62 +1,85 @@
 \section{Introduction}
 \label{sec:intro}
 
-When an IPv4 path stalls, a multipath sender may retry the
-same bytes over IPv6. Rate control requires knowing which
-transmission arrived, whereas buffer release needs
-confirmation of either copy. Multipath transports and
-multi-layer overlays such as MPTCP~\cite{mptcp,architecture},
-QUIC-FEC~\cite{symbolack,holzing} and nested QUIC
-tunnels~\cite{quictunnels,masque,nested} assign loss detection
-and congestion control to per-path packet acknowledgments
-(ACKs), while connection- or session-level reports confirm
-delivery. Once a single receiver scheduler packs both reports
-into outgoing packets, delivery evidence and feedback timing
-become coupled. A session report may release buffered data
-earlier, or its deadline may change when per-path ACKs reach
-the sender.
+On dual-stack IPv4/IPv6 hosts or multi-homed clients, one path
+often stalls or loses packets while another stays usable. When
+an IPv4 path stalls, a multipath sender may retry the same
+bytes on IPv6. That retry splits receiver feedback into two
+tasks. Per-path rate control must identify which transmission
+arrived on which path, whereas the retransmission buffer only
+needs confirmation that at least one copy reached the peer.
 
-We designed and implemented Rill/4~\cite{rill} to isolate this
-coupling in an end-to-end transport, without kernel changes or
-single-connection multipath support on the wire. Rill/4 carries
-reliable streams over independent QUIC connections. Each unit
-of reliable data, or \emph{symbol}, keeps a session-wide
-identifier on retransmission. Packets are acknowledged per
-connection, while symbols are reported for the whole session
-(Fig.~\ref{fig:architecture}). Four connections on one
-24\mbps{} path delivered a median goodput of 22.12\mbps{}. The
-median rose to 41.76\mbps{} when we split the connections
-across two independent paths and fell to 21.97\mbps{} when the
-paths shared a bottleneck.
+Separate acknowledgment (ACK) layers are commonly assigned to
+these two roles in multipath transports and multi-layer
+overlays. Multipath TCP (MPTCP) separates subflow TCP ACKs from
+connection-level Data ACKs~\cite{mptcp,architecture}, and QUIC
+forward erasure correction (QUIC-FEC) pairs packet ACKs with
+symbol-level reports~\cite{symbolack,holzing}. In nested QUIC
+tunnels~\cite{quictunnels,masque} and multi-access
+overlays~\cite{gma}, inner end-to-end ACKs ride inside outer
+tunnel ACKs, and that layering can trigger nested ACK
+cascades~\cite{nested}. Whenever one receiver scheduler packs
+both feedback layers into outgoing packets, delivery semantics
+and feedback timing become coupled. A higher-layer report may
+release buffered bytes before a per-path ACK returns.
+Alternatively, its timer may flush pending per-path ACKs early
+and alter how the sender's congestion controller samples queues
+and exits startup. Because both effects can shift throughput in
+one transfer, aggregate goodput alone cannot separate them.
 
-On two 40\ms{} paths, session ACKs raised goodput by 10.16\%.
-However, a 9.88\% gain remained even when the sender ignored
-every session report. That gap motivates separating what a
-report confirms from when the receiver sends feedback in
-dual-feedback transports.
+Modifying kernel transport stacks or deploying
+single-connection Multipath QUIC~\cite{mpquic,mprfc} through
+arbitrary middleboxes is not always practical when endpoints
+only control user-space software over standard UDP. We designed
+and implemented Rill/4~\cite{rill}, a user-space reliable
+multipath transport built over independent QUIC connections. A
+session-wide identifier, or \emph{symbol} ID, is carried with
+each unit of reliable stream data through retransmissions on
+any connection, while per-connection packet numbers attribute
+delivery and loss to individual lanes. Packets are acknowledged
+per connection, and symbols are reported over the session
+(Fig.~\ref{fig:architecture}). On controlled 24\mbps{} links
+with four connections, splitting the connections over two
+independent paths raised median goodput from 22.12 to
+41.76\mbps{}, whereas paths sharing one bottleneck stayed at
+21.97\mbps{}.
+
+Evaluating Rill/4's dual-level feedback exposed an unexpected
+effect. On two 40\ms{} paths, turning on session ACKs raised
+goodput by 10.16\%. However, a 9.88\% gain persisted even when
+every received session report was ignored by the sender.
+Aggregate throughput alone therefore misattributes a
+receiver-scheduling shift to earlier delivery evidence.
 
 \subsection*{Contributions}
 
 \noindent\textbf{1. Protocol and implementation.}
 Our Go client and server coordinate cross-connection recovery
-and stream reassembly over independent QUIC connections, with
-separate per-family congestion controllers under a shared
-session rate ceiling.
+and stream reassembly over independent QUIC connections,
+pairing separate per-family congestion controllers with a
+shared session rate ceiling.
 
 \noindent\textbf{2. Separating delivery evidence from ACK timing.}
-Either report can release the same repair entry, and one
+Either report can release a live repair entry, and one
 scheduler deadline can advance both. Record-level overlap is
-bounded after release. Scheduling, wire encoding and sender
-processing are varied independently in a factorial design
-applicable to other dual-feedback transports.
+bounded after release, while scheduling, wire encoding and
+sender processing are varied independently in a factorial
+design applicable to other dual-feedback transports.
 
 \noindent\textbf{3. Mechanism, policy and boundary evaluation.}
-Traces and a controller intervention link the equal-delay gain
-to fewer simultaneous startup rate cuts. We separate routing
-and buffering effects and trace the reversal at 40/240\ms{}.
-A revised policy is then evaluated on short, long, wide-area
-and CUBIC-competing transfers to establish where the results
-apply.
+Packet traces and a controller intervention tie the equal-delay
+gain to fewer paired startup rate cuts. We separate routing
+from buffering, trace the reversal at 40/240\ms{}, and test a
+revised policy on longer transfers, wide-area routes and
+competing CUBIC TCP flows.
+
+Prior systems and Rill/4 are covered in
+Section~\ref{sec:system}; Section~\ref{sec:mechanism}
+formalizes attribution. Section~\ref{sec:design} outlines the
+testbeds. Results are reported in Sections~\ref{sec:feedback}
+through~\ref{sec:discussion}, scope is examined in
+Section~\ref{sec:generalizability}, and
+Section~\ref{sec:conclusion} concludes.
 
 \begin{figure*}[t]
 \centering

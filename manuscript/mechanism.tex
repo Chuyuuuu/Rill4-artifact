@@ -8,9 +8,9 @@ prefix, bitmap and optional ranges. Packet history maps the
 acknowledged packets to symbols. The ACK can return on another
 lane.
 
-A \texttt{SymAck} reports a session prefix $c$, the distance to
-the highest observed ID and a 64-bit mask. Bit $j$ confirms
-$c+1+j$ for $0\leq j<64$. In Fig.~\ref{fig:example}b, $c=1$
+A \texttt{SymAck} reports a session prefix $\sigma$, the distance to
+the highest observed ID and a 64-bit mask. Bit $\beta$ confirms
+$\sigma+1+\beta$ for $0\leq \beta<64$. In Fig.~\ref{fig:example}b, $\sigma=1$
 and mask 6 cover symbols 1, 3 and 4. Because a missing bit may
 reflect cross-path reordering, loss detection stays at the lane
 layer. Either report releases a live repair entry, while
@@ -91,17 +91,17 @@ membership for 1,024 pairs of ID sets, including duplicates,
 tied times and reused slots. Performance runs kept the
 original order.
 
-Of $S$ registered symbols, let $R$ count session-first
-releases and $E$ those among them for which session evidence
-arrived strictly earlier. Each of the $C$ same-record matches
-rules out a lead regardless of handler order. For $S,R>0$,
+Of $N$ registered symbols, let $R$ count session-first
+releases and $F$ those among them for which session evidence
+arrived strictly earlier. Each of the $M$ same-record matches
+rules out a lead regardless of handler order. For $N,R>0$,
 \begin{equation}
   \label{eq:account}
-  0 \leq \frac{E}{S} \leq \frac{R-C}{S}
-  = \frac{R}{S}\left(1-\frac{C}{R}\right).
+  0 \leq \frac{F}{N} \leq \frac{R-M}{N}
+  = \frac{R}{N}\left(1-\frac{M}{R}\right).
 \end{equation}
-Of the $R-C$ candidates, $D$ matched a different record and
-$R-C-D$ remained unmatched. Packet history can expire, and
+Of the $R-M$ candidates, $M'$ matched a different record and
+$R-M-M'$ remained unmatched. Packet history can expire, and
 lock order can differ from arrival order. The bound applies
 only to the observed trace. Suppressing reports changes future
 traffic, so we also intervene in the protocol.

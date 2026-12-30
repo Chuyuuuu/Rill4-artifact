@@ -8,14 +8,17 @@ On the remote host, Path delivered a median of 36.73\mbps{} at
 13.94\% by the ratio of goodput medians and 10.21\% by the
 paired estimate in Eq.~\eqref{eq:estimand}.
 
-In the decomposition $t=f+z$, $f$ is the time to first byte
+In the decomposition $\theta=f+z$, $f$ is the time to first byte
 and $z$ is the remaining time through closure and
-verification. For a Path ($P$) and Timer ($T$) pair, let
-$w=\log(t_P/t_T)/(t_P-t_T)$, or $1/t_P$ when times coincide.
+verification. For a Path and Timer pair, let
+$\psi=\log(\theta_{\mathrm{Path}}/\theta_{\mathrm{Timer}})/(\theta_{\mathrm{Path}}-\theta_{\mathrm{Timer}})$,
+or $1/\theta_{\mathrm{Path}}$ when times coincide.
 For equal object sizes,
 \begin{equation}
 \label{eq:phase}
- \log\frac{g_T}{g_P}=w(f_P-f_T)+w(z_P-z_T).
+ \log\frac{\gamma_{\mathrm{Timer}}}{\gamma_{\mathrm{Path}}}
+ =\psi\,(f_{\mathrm{Path}}-f_{\mathrm{Timer}})
+ +\psi\,(z_{\mathrm{Path}}-z_{\mathrm{Timer}}).
 \end{equation}
 The terms averaged $-0.00005$ and $+0.09724$ over 48 remote
 pairs. Of the 83.53\ms{} [70.68, 96.37] mean saving,

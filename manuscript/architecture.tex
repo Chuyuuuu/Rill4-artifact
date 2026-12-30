@@ -65,8 +65,8 @@ the lane packet number to form the QUIC packet number.
 
 The 1-RTT interface can prepend a native ACK when a record
 under 900 bytes has room and at least 24 new packets have
-arrived. It reports the largest number $L>4096$, zero delay
-and one range of $\min(24,L-4096)$ packets. Ranges can span
+arrived. It reports the largest number $\lambda>4096$, zero delay
+and one range of $\min(24,\lambda-4096)$ packets. Ranges can span
 gaps, a departure from QUIC receipt tracking~\cite{quic} that
 limits interoperability. These frames are parsed and skipped
 by both endpoints, so repair and pacing stay under Rill/4

@@ -3,10 +3,9 @@
 
 Relative to Path, Timer increased forward drops on A by 13.48
 frames per transfer remotely and 13.19 on the guest. B lost
-9.77 and 8.00 fewer frames, respectively. For bytes $V_B$
-departing B's forward queue at configured rate $C_B$, the
-extra serialization budget $8\Delta V_B/C_B$ was 22.29 and
-19.81\ms{}. The observed completion penalties were 23.14 and
+9.77 and 8.00 fewer frames, respectively. For excess bytes $V_B$ departing B's forward queue under Timer
+relative to Path at configured rate $\mu_B$, the extra
+serialization budget $8V_B/\mu_B$ was 22.29 and 19.81\ms{}. The observed completion penalties were 23.14 and
 19.49\ms{}. The budget includes headers and settlement.
 Service on the two links can overlap.
 

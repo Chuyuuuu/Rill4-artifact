@@ -67,10 +67,7 @@ $\delta$, loss satisfies $p_s>1/2+e_s$ and delivery satisfies
 $0<d_s<r$, the sender enters drain at $\min(r,(1+e_s)d_s')$.
 Here $d_s$ and round delivery $d$ use the longer of the
 respective spans. Set $a=\min(r,\max(y_*,d))$ for peak
-delivery $y_*$. If the round has more decisions than the short
-window, let $t$ be the longer span of that window and set
-$d_s'=d_s+(1-t/H)^+[\min(a(1-p_s),d)-d_s]^+$. Otherwise
-$d_s'=d_s$. The sender saves $a$ for recovery. Both early
+delivery $y_*$. If the round has more decisions than the short window, let $T_s$ be the longer span of that window and set $d_s'=d_s+(1-T_s/H)^+[\min(a(1-p_s),d)-d_s]^+$. Otherwise $d_s'=d_s$. The sender saves $a$ for recovery. Both early
 exits reset samples and exclude older sends from rate
 estimation.
 

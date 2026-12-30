@@ -11,15 +11,16 @@ routes. All 35,101 timed standalone writes under Pin used A.
 We logged each member's pacing rate, outstanding bytes and
 \texttt{InflightCap} after budget allocation. Section~\ref{sec:cc} gives the limit.
 
-For one ACK policy, let $G_{d,q}^{a}$ and $G_{d,q}^{p}$
-denote geometric mean goodput under automatic and pinned
-routing, with RTT $d$ and limit $q$ on B. For
-$D_x=G_{60,160}^{x}/G_{40,160}^{x}$,
+For one ACK policy, let $G_{\zeta,Q}^{\mathrm{auto}}$ and
+$G_{\zeta,Q}^{\mathrm{pin}}$ denote geometric mean goodput
+under automatic and pinned routing, with RTT $\zeta$ and frame
+limit $Q$ on B. For policy $\chi\in\{\mathrm{auto},\mathrm{pin}\}$
+and $\Phi_{\chi}=G_{60,160}^{\chi}/G_{40,160}^{\chi}$,
 \begin{equation}
 \label{eq:route}
-  \frac{G_{60,180}^{a}}{G_{40,160}^{a}}
-  =D_p\,\frac{D_a}{D_p}\,
-   \frac{G_{60,180}^{a}}{G_{60,160}^{a}}.
+  \frac{G_{60,180}^{\mathrm{auto}}}{G_{40,160}^{\mathrm{auto}}}
+  =\Phi_{\mathrm{pin}}\,\frac{\Phi_{\mathrm{auto}}}{\Phi_{\mathrm{pin}}}\,
+   \frac{G_{60,180}^{\mathrm{auto}}}{G_{60,160}^{\mathrm{auto}}}.
 \end{equation}
 We first vary delay under Pin, then allow automatic routing
 in the RTT comparison and finally add 20 frames at 40/60\ms{}.

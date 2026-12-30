@@ -44,31 +44,59 @@ Shared receiver scheduler; session deadline can advance pending \texttt{PathAck}
 \end{table*}
 
 \paragraph{Where to keep reliability state.}
-MPTCP separates subflow ACKs from connection-level Data
-ACKs~\cite{signalling,piggy2011,mptcp,mptcpimpl}; Data ACKs
-are required to confirm connection-level
-retention~\cite{architecture}. In contrast, either report in
-Rill/4 can release a symbol from the same sender buffer.
-QUIC-FEC also pairs packet and symbol
-ACKs~\cite{symbolack,holzing}, though its symbols can be
-recovered by decoding. Our symbols track selective
-retransmission without erasure coding.
+Subflow sequence numbers were split from connection-level data
+mappings by Raiciu~\cite{signalling}, and RFC~6182 (Ford et
+al.~\cite{architecture}) required connection-level Data ACKs
+for buffer retention after subflow receipt. Piggybacking Data
+ACKs on outbound Linux MPTCP subflows was documented by
+Barr\'e et al.~\cite{piggy2011}; middlebox interference was
+handled by Raiciu et al.~\cite{mptcpimpl} before
+RFC~8684~\cite{mptcp} standardized Multipath TCP. In contrast,
+either a lane ACK or a session report in Rill/4 releases a
+symbol from one sender buffer. For coded QUIC recovery, Michel
+and Bonaventure~\cite{symbolack} paired packet ACKs with
+\texttt{SYMBOL\_ACK} frames to report decoded symbols, while
+Holzinger et al.~\cite{holzing} integrated FEC with weighted
+hierarchical fair multiplexing for HTTP/3 over QUIC. Our
+symbols track selective retransmission without erasure coding.
 
 \paragraph{Where to combine paths.}
-Multipath QUIC extends QUIC's packet tracking~\cite{quic,recovery}
-to paths in one connection, where cross-path
-ACKs~\cite{mpquic,viernickel,mprfc} make packet numbering
-critical~\cite{numbers}. Rill/4 combines independent
-connections at the endpoints. Tunnels such as MASQUE and GMA
-carry multi-layer feedback~\cite{quictunnels,masque,gma,nested},
-while both ACKs here belong to Rill/4.
+Single-connection QUIC framing, loss detection and congestion
+control are specified in RFC~9000~\cite{quic} and
+RFC~9002~\cite{recovery}. Multipath QUIC inside one connection
+was introduced by De Coninck and Bonaventure~\cite{mpquic},
+while deployable multipath QUIC scheduling over heterogeneous
+paths was evaluated by Viernickel et al.~\cite{viernickel}.
+Multi-path management in QUIC is standardized in
+RFC~10069~\cite{mprfc}, under which per-path acknowledgments
+may return over another path, and the trade-offs between shared
+and per-path packet number spaces were examined by De
+Coninck~\cite{numbers}. Rill/4 instead combines independent QUIC
+connections at the endpoints. Multi-layer overlays also span
+separate connections, though they pair independent inner and
+outer control loops. Piraux et al.~\cite{quictunnels} proposed
+a session mode spanning multiple QUIC tunnels; UDP proxying
+over HTTP/3 is defined in RFC~9298 (MASQUE)~\cite{masque}, and
+multi-access encapsulation over links is specified in RFC~9188
+(GMA)~\cite{gma}. Measuring multi-hop MASQUE tunnels,
+Elmenhorst et al.~\cite{nested} documented cascades of nested
+acknowledgments. Here, both acknowledgment layers belong to
+Rill/4.
 
 \paragraph{When to send feedback.}
-ACK delays affect startup window growth~\cite{allman}, and
-feedback cadence drives startup exit and rate updates in
-several congestion controllers (HyStart++~\cite{hystart},
-CUBIC~\cite{cubic} and BBR~\cite{bbr}). Reordering can add ACK
-traffic~\cite{cmt} on a constrained reverse path~\cite{asym}.
-Prior work on QUIC ACK frequency adjusts how often a receiver
-responds~\cite{inet,freq,freqdraft}. We vary the session
-trigger while keeping the rules for lane ACKs fixed.
+Allman~\cite{allman} showed delayed TCP acknowledgments alter
+slow-start growth; modern controllers still depend on feedback
+cadence. HyStart++ (RFC~9406)~\cite{hystart} exits slow start
+on rising RTT minima, CUBIC (RFC~9438)~\cite{cubic} advances on
+ACK-driven rounds, and BBR~\cite{bbr} leaves Startup on paced
+delivery-rate samples. Iyengar et al.~\cite{cmt} showed that
+cross-path reordering in Concurrent Multipath Transfer over
+SCTP inflates duplicate ACK traffic, while asymmetric
+reverse-path ACK load was analyzed in RFC~3449~\cite{asym}.
+V\"olker et al.~\cite{inet} modeled QUIC acknowledgment ratios
+in INET, Custura et al.~\cite{freq} evaluated reduced ACK
+frequency over satellite links, and receiver thresholds are
+negotiated via the QUIC ACK Frequency extension specified by
+Iyengar et al.~\cite{freqdraft}. Holding lane ACK rules fixed,
+we isolate how a session trigger shifts lane acknowledgment
+timing.

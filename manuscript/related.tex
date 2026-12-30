@@ -1,0 +1,74 @@
+\subsection{Design choices and prior work}
+\label{sec:prior}
+
+Table~\ref{tab:related} compares Rill/4 with multipath
+transports, coded QUIC extensions and multi-layer overlays on
+how they organize reliability state and feedback scheduling.
+
+\begin{table*}[t]
+\centering
+\caption{Comparison of multipath and multi-layer feedback architectures. Rill/4 keeps both feedback layers inside one user-space protocol so delivery information and ACK scheduling can be separated independently.}
+\label{tab:related}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}lYYYY@{}}
+\toprule
+System & Path combination & Feedback layers & Buffer release \& CC attribution & Timing coupling\\
+\midrule
+MPTCP~\cite{mptcp,architecture} &
+Kernel TCP subflows in one session &
+Subflow TCP ACK + connection Data ACK &
+Data ACK required for connection buffer retention; subflow ACK drives per-path CC &
+Data ACK usually piggybacked on subflow segments or ACKs\\[3pt]
+Multipath QUIC~\cite{mpquic,mprfc,numbers} &
+Multiple paths in one QUIC connection &
+Per-path \texttt{PATH\_ACK} (single layer; cross-path return) &
+Per-path ACK retires frames and drives per-path CC &
+Cross-path ACK routing and ACK-frequency rules; no separate session ACK\\[3pt]
+QUIC-FEC~\cite{symbolack,holzing} &
+Single- or multi-path QUIC with erasure coding &
+Native packet ACK + \texttt{SYMBOL\_ACK} / symbol reports &
+Decoded symbols stop FEC repair; packet ACK drives CC &
+Packet and symbol reports can share outgoing packets and timers\\[3pt]
+MASQUE / tunnels~\cite{quictunnels,masque,gma,nested} &
+Independent QUIC tunnels or multi-access overlays &
+Inner end-to-end ACK + outer tunnel QUIC ACK &
+Separate inner and outer control loops; risk of nested ACK cascades &
+Outer framing and ACK cadence interact with inner feedback timing\\[3pt]
+Rill/4 (this work)~\cite{rill} &
+Independent QUIC connections (user-space overlay) &
+Lane \texttt{PathAck} + session \texttt{SymAck} (both in Rill/4) &
+Either report releases repair entry; only \texttt{PathAck} drives per-family CC &
+Shared receiver scheduler; session deadline can advance pending \texttt{PathAck}s\\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\paragraph{Where to keep reliability state.}
+MPTCP separates subflow ACKs from connection-level Data
+ACKs~\cite{signalling,piggy2011,mptcp,mptcpimpl}; Data ACKs
+are required to confirm connection-level
+retention~\cite{architecture}. In contrast, either report in
+Rill/4 can release a symbol from the same sender buffer.
+QUIC-FEC also pairs packet and symbol
+ACKs~\cite{symbolack,holzing}, though its symbols can be
+recovered by decoding. Our symbols track selective
+retransmission without erasure coding.
+
+\paragraph{Where to combine paths.}
+Multipath QUIC extends QUIC's packet tracking~\cite{quic,recovery}
+to paths in one connection, where cross-path
+ACKs~\cite{mpquic,viernickel,mprfc} make packet numbering
+critical~\cite{numbers}. Rill/4 combines independent
+connections at the endpoints. Tunnels such as MASQUE and GMA
+carry multi-layer feedback~\cite{quictunnels,masque,gma,nested},
+while both ACKs here belong to Rill/4.
+
+\paragraph{When to send feedback.}
+ACK delays affect startup window growth~\cite{allman}, and
+feedback cadence drives startup exit and rate updates in
+several congestion controllers (HyStart++~\cite{hystart},
+CUBIC~\cite{cubic} and BBR~\cite{bbr}). Reordering can add ACK
+traffic~\cite{cmt} on a constrained reverse path~\cite{asym}.
+Prior work on QUIC ACK frequency adjusts how often a receiver
+responds~\cite{inet,freq,freqdraft}. We vary the session
+trigger while keeping the rules for lane ACKs fixed.

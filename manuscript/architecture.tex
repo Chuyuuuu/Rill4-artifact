@@ -1,0 +1,115 @@
+\section{Rill/4 design and implementation}
+\label{sec:system}
+
+Stream offsets identify bytes, session symbols track data
+that may need repair, and lane packet numbers distinguish
+attempts. Only offsets survive a frame split.
+
+\input{related}
+
+\subsection{One session across QUIC connections}
+\label{sec:session}
+
+Each QUIC connection forms a \emph{lane}. The first
+establishes the session, and the server checks the owner and
+join sequence for each additional lane. We kept the default of
+four lanes, two per address family, to exercise within-family
+sharing and cross-family repair in the smallest balanced
+layout; a family need not have its own bottleneck.
+\texttt{OpenStream} creates a session stream, and the sender
+packs stream IDs, offsets and bytes into reliable frames under
+one symbol ID. DATAGRAM carriage~\cite{dgram} lets the sender
+choose a different connection for each copy. Duplicate symbols
+are filtered at the receiver and reassembled by offset, while
+a window update limits the sender's lead over the reader.
+Receipt can stop a retry while a gap still blocks delivery.
+
+\subsection{Repair across lanes}
+\label{sec:repair}
+
+In Fig.~\ref{fig:architecture}, the sender stores symbol 73 once
+and records its first transmission as packet 41 on the IPv4
+lane. A loss decision, timeout or lane failure can queue a
+repair. The IPv6 lane sends the same symbol as packet 18.
+Its packet ACK identifies a successful transmission on IPv6.
+If that ACK is lost, a later session report covering 73 can
+stop retries without identifying which lane succeeded.
+
+The original frames are retained in a $2^{15}$-slot sender
+ring under 32-bit IDs unique in the active window. A late ACK
+can cancel a queued retry. When a smaller MTU forces a split,
+\texttt{SymSkip} retires the old ID and the pieces receive
+new IDs. The stream offsets remain unchanged.
+
+\subsection{Where QUIC ends}
+\label{sec:quic}
+
+Both modes build on a modified \texttt{quic-go}
+implementation~\cite{quicgo} that exposes a congestion-control
+hook and an optional short-header 1-RTT datagram path. After
+dialing or accepting a connection, each endpoint calls
+\texttt{SetCongestionControl}. The installed adapter always
+grants transmission and pacing credit and reports a fixed
+64\,MiB window. It retains MTU updates but ignores ACK and
+loss callbacks. Rill/4 enforces the load limits without a
+second control loop.
+
+\emph{Std} keeps the library's DATAGRAM queues and prefixes
+each record with the low 32 bits of its lane packet number.
+The library tracks received ranges and normally queues a
+native ACK after two ACK-eliciting packets or 25\ms{}. Gaps or
+an ECN congestion mark can trigger it sooner. The negotiated
+\emph{1-RTT} interface takes over packet I/O after bootstrap.
+It sends one record per short-header datagram and adds 4096 to
+the lane packet number to form the QUIC packet number.
+
+The 1-RTT interface can prepend a native ACK when a record
+under 900 bytes has room and at least 24 new packets have
+arrived. It reports the largest number $L>4096$, zero delay
+and one range of $\min(24,L-4096)$ packets. Ranges can span
+gaps, a departure from QUIC receipt tracking~\cite{quic} that
+limits interoperability. These frames are parsed and skipped
+by both endpoints, so repair and pacing stay under Rill/4
+feedback alone. However, Section~\ref{sec:capacity} shows that
+the interoperable \emph{Std} interface matches the 1-RTT path
+in goodput ($-0.65\%$ $[-4.03,2.88]$), so our multipath
+results do not depend on this shortcut. Link counters include
+native ACK bytes, whereas report counts cover only the
+overlay.
+
+\subsection{Scheduling under a common rate ceiling}
+\label{sec:schedule}
+
+IPv4 and IPv6 can provide independent capacity~\cite{duality}
+or share a bottleneck~\cite{sbd}. We keep one controller per
+family. Both groups start at 20\mbps{} in the main study.
+
+For eligible lane $i$, let $w_i$ be the wait until its next
+send opportunity, $\tau_i$ its smoothed RTT, $q_i$ its queue
+delay estimate and $p_i$ its estimated loss fraction. Our
+sender minimizes the following time score for new stream
+traffic and for repairs~\cite{rill}.
+\begin{equation}
+\label{eq:score}
+ J_i=w_i+\tfrac{1}{2}\tau_i+q_i+
+ \begin{cases}
+   \tau_i p_i & \text{new stream data},\\
+   \tau_i p_i/(1-p_i) & \text{repair},\ p_i<1.
+ \end{cases}
+\end{equation}
+The repair term charges one RTT per expected failure under
+independent loss. Repairs must fit the MTU and window. Ties
+favor a different lane. When other work is pending, repairs
+use only immediately available lanes.
+
+\input{controller}
+
+\begin{figure*}[t]
+\centering
+\fig{\textwidth}{example}
+\caption{Two examples of feedback coupling. (a) A session deadline
+advances two pending lane ACKs by 4\,ms. (b) The same record
+confirms three symbols twice. The first handler gets credit
+for all three releases. Both examples are schematic.}
+\label{fig:example}
+\end{figure*}

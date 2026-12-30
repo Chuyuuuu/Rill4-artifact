@@ -1,0 +1,21 @@
+{
+  "go": "go version go1.27.5 darwin/arm64",
+  "sources": {
+    "r4": "6bcbd87d38aa496b11bf6673c4e7c889870e4af5"
+  },
+  "binaries": {
+    "r4-arm64": "18c6041bf703ab8a79809a364d83582187c02f20cd0f46433ead0a972669ec15"
+  },
+  "build.py": "d056b5faec75abf51bbb5e0ed4a9f3dcf9e3f05c586af05b0a3b4753caf44820",
+  "endpoint.go.in": "8082eadd9d8e39d8af3cfa66a845fe1c07eeef5c83d08e9f5abe596e0f51d497",
+  "trace.go.in": "d378ff45d4807ffce3e57e92d402a1103020af1de1edfa4891e015982a11f10a",
+  "diagnostic_build.py": "caf2331bb73dfe1fa50c0e34ae3f9bbfc4ba635f6487a348838c33e9be2cd5c8",
+  "trace_build.py": "a8be2873dc676fb9e2bc581d4dfa9e9acaa273957146fd2bbedeac49484a947a",
+  "trace_design.json": "de9edd58cb2f563391e8beab7fce9ed4c3bd6e0858e9177991ae42e4c8b0fbd1",
+  "trace_lab.py": "ffb4e9b325354778098271c2ec4adc237136d5b3dc65b17a0a7d16794bfe36bf",
+  "lab.py": "772b78ece608d3de8b1c548931c95050462148b8ae4f58a7457e527e908739ee",
+  "trial.py": "00a0fe4315b61b00fc56d347d88a84593230313b23f3326d31ac8451ee09f3db",
+  "queue_trace.py": "cb042ccdb74d877d9b46f342faa017d528c9a5824ed3c6c238d57493fddf1105",
+  "diagnostic_lab.py": "815732066188151c8e5d4efcdb6059bd9e005707293b42c6e0ab2c19ae68cd46",
+  "watch.py": "371afff22caf4797566ed39da547c317f6291b06ddaf35e745dfb0a490fbed0b"
+}

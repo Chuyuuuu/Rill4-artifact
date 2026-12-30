@@ -1,0 +1,34 @@
+\subsection{A test of the startup controller}
+\label{sec:startup}
+
+We tested Path and Timer with and without one sender change at
+40/40 and 40/60\ms{}. After 20 pilot transfers, settings and
+arms were randomized in 24 fresh rounds per host. Eight rounds
+also included both original policies without event logging or
+queue sampling. All 448 transfers completed.
+
+\paragraph{From a check to a write.}
+On a session-only trigger we saved the earliest pending lane
+deadline $t_L$ and matched UDP writes to peer records by lane
+and packet number. For a successful write returning at
+$u<t_L$, $t_L-u$ measures the advance at kernel acceptance
+relative to the pending lane deadline. It is an upper bound if
+an intervening arrival would have triggered Path sooner. We
+logged sender decisions and sampled all four queues at nominal
+2\ms{} intervals on a shared monotonic clock.
+
+\paragraph{Removing the first drain multiplier.}
+Under the rules in Section~\ref{sec:cc}, ACK timing can
+determine which test fires first. On a rising, standing queue
+without a new delivery peak, the original rate before bounds
+is
+\begin{equation}
+  \label{eq:factor}
+  r_{\mathrm{next}}=r_c\,\frac{b}{b+q}.
+\end{equation}
+\emph{Omit} sets this multiplier to one only on leaving startup,
+preserving the transition, cap and later drain decisions.
+
+% Place the route controls beside their discussion on the next page.
+\input{windows-display}
+\input{startup-result}

@@ -1,0 +1,82 @@
+// Additional controls for a single download. One client session per test process.
+package rill
+
+import (
+    "os"
+    "sync/atomic"
+    "time"
+)
+
+// The receiver is the only scheduler under test. Never read a profile or a
+// configured netem loss probability. The controls are chosen before startup.
+var ctl struct {
+    label string
+    pin, slack, loss, hold bool
+    early, bypass, late, open, aged, held, choices, pinned, stopped atomic.Uint64
+}
+
+func ctlInit(server bool) {
+    if server {return}
+    ctl.label=os.Getenv("LAB_POLICY")
+    switch ctl.label {
+    case "auto":
+    case "pin": ctl.pin=true
+    case "slack": ctl.slack=true
+    case "loss": ctl.loss=true
+    case "hold": ctl.hold=true
+    case "joint": ctl.slack,ctl.loss,ctl.hold=true,true,true
+    default:panic("unknown policy")
+    }
+}
+
+func ctlStats(x niRow) {
+    x["gate_skip"]=ctl.early.Load()
+    x["gate_pass"]=ctl.bypass.Load()
+    x["gate_block"]=ctl.late.Load()
+    x["gate_loss"]=ctl.open.Load()
+    x["gate_age"]=ctl.aged.Load()
+    x["gate_hold"]=ctl.held.Load()
+    x["gate_pick"]=ctl.choices.Load()
+    x["gate_pin"]=ctl.pinned.Load()
+    x["gate_none"]=ctl.stopped.Load()
+}
+
+// r.mu is held. An ACK snapshot may still be included in another record.
+// Short-lived reorderings do not on their own arm a standalone transmission.
+func (r *arqReceiver) ctlDeadline(now, normal time.Time) time.Time {
+    if !ctl.loss || normal.IsZero() {return normal}
+    if r.ctlLoss.Load() {
+        if !now.Before(normal) {ctl.open.Add(1)}
+        return normal
+    }
+    if !r.ctlSince.IsZero() {
+        at:=r.ctlSince.Add(maxAckDelay)
+        if !now.Before(at) {
+            if !now.Before(normal) {ctl.aged.Add(1)}
+            return normal
+        }
+        if !now.Before(normal) {ctl.late.Add(1)}
+        if at.After(normal) {return at}
+        return normal
+    }
+    if !now.Before(normal) {ctl.late.Add(1)}
+    return time.Time{}
+}
+
+// Called with stateMu held by the transmit loop. A fixed return means
+// standalone ACKs only. The actual A lane still uses the original ranking.
+func (s *Session) ctlPick(now time.Time) *laneState {
+    if s.server {return s.fabric.PickLowestLatencyLane(s.lanes,now,0,true)}
+    ctl.choices.Add(1)
+    lane,original:=s.fabric.ctlRank(s.lanes,now,0,false,s.ctlLast,ctl.pin,ctl.hold)
+    if lane==nil {
+        ctl.stopped.Add(1)
+        return nil
+    }
+    if ctl.pin {
+        if lane.isV6 {panic("return path")}
+        ctl.pinned.Add(1)
+    }
+    if ctl.hold && original!=lane {ctl.held.Add(1)}
+    return lane
+}

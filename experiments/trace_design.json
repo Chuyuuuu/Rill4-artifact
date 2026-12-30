@@ -1,0 +1,39 @@
+{
+  "series": {
+    "triggerremote": {
+      "seed": 691329,
+      "host": "remote"
+    },
+    "triggerguest": {
+      "seed": 581709,
+      "host": "guest"
+    }
+  },
+  "blocks": 24,
+  "control_every": 3,
+  "profiles": [
+    "even",
+    "b60"
+  ],
+  "arms": [
+    "path",
+    "timer"
+  ],
+  "conditions": [
+    "normal",
+    "omit",
+    "reference"
+  ],
+  "window_ms": [
+    400,
+    600
+  ],
+  "startup_ms": [
+    0,
+    350
+  ],
+  "trace_period_ns": 2000000,
+  "primary": "Per host and profile, mean log(Timer/Path goodput) under normal control minus the corresponding mean log ratio when omitting only the rising-queue multiplier at startup exit. Exponentiate and subtract one. Four paired, two-sided Bonferroni t intervals at family coverage 95%.",
+  "secondary": "Report geometric ratios within condition and arm, paired duration differences, transition frequencies per transfer, transport write rate and netem occupancy. Use complete blocks. Show the reference diagnostic binary separately as an observer check. Retain failures and all records. No exclusion based on speed, queue state, branch or host scheduling.",
+  "pilots": "One four-cell exploratory guest block followed by one eight-cell instrumentation check on each host. Excluded from estimation. No results from other profiles, longer transfers or public networks."
+}

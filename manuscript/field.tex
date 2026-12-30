@@ -1,0 +1,52 @@
+\subsection{Short transfers on a wide-area route}
+\label{sec:field}
+
+An x86-64 client in eastern China downloaded from a US Arm64
+server. Both were KVM guests. A client bridge shaped the
+native IPv4 and IPv6 paths, which may share capacity. We used
+local clocks and allowed at least 320\ms{} to settle.
+
+\begin{table}[t]
+\centering
+\caption{WAN medians. The first column gives added RTTs
+in ms or the loss profile. RTT estimates and return drops
+refer to Full. Rates are verified Mbit/s.}
+\label{tab:field}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Added & RTTs (ms)&Drops (\%)&Full&Joint\\
+\midrule
+\tableinput{auto/field}
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Of 280 attempts, 279 passed verification. In round six, pinned
+Path at 40/60\ms{} with 160 frames on B established only three
+lanes. We retained the failure. Routing contrasts use seven
+complete rounds, all others eight. Each family returned 55 of
+60 unshaped probes (median RTTs 180.7 and 184.7\ms{}).
+
+\paragraph{Timing and buffering.}
+Table~\ref{tab:field} gives RTTs after shaping. With both queue
+limits fixed at 160 frames and standalone ACKs
+pinned to A, adding 20\ms{} on B changed Path goodput by
+$-2.26\%$ $[-13.67,10.65]$. Automatic routing changed this
+ratio by $+0.11\%$ $[-12.94,15.12]$. At 40/60\ms{} of added
+delay, increasing B's limit by 20 frames helped in six of
+seven rounds. The estimate was $+7.68\%$ $[0.27,15.64]$.
+The net change was $+5.37\%$ $[-10.78,24.43]$.
+
+\paragraph{Startup coverage.}
+The 4\mib{} downloads lasted a median of 2.02\,s at median
+sender RTTs of 226 and 243\ms{}. Both groups remained in
+startup for 274 of 279 transfers. Only A exited in the other
+five. None of the 101,205 sender updates through settlement
+applied Eq.~\eqref{eq:factor} (Fig.~\ref{fig:field}).
+
+\paragraph{Loss and policy changes.}
+In 80 Return 20 transfers the bridge dropped 4,163 of 20,661
+return frames (20.15\%). Full/Path changed goodput by $+0.03\%$
+and return bytes by $+14.46\%$ [4.10, 25.86]. All ten two-site
+goodput intervals spanned zero (Table~\ref{tab:gates}).

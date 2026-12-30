@@ -1,0 +1,113 @@
+package rill
+
+import (
+	"testing"
+	"time"
+)
+
+// TestStudyOverlapCounts exercises both dispatch orders against a direct
+// count over identifier sets. This is a software check, not study traffic.
+func TestStudyOverlapCounts(t *testing.T) {
+	old := niMode
+	niMode = "full"
+	defer func() { niMode = old }()
+	s := newARQSender()
+	defer s.Close()
+	type counts struct{ source, retired, bits, same, other, early, gt1, gt10, gt40 uint64 }
+	read := func() counts {
+		return counts{niSource.Load(), niRetired.Load(), niBits.Load(), niSame.Load(),
+			niOther.Load(), niEarlier.Load(), niGt1.Load(), niGt10.Load(), niGt40.Load()}
+	}
+	initial := read()
+	defer func() {
+		niSource.Store(initial.source)
+		niRetired.Store(initial.retired)
+		niBits.Store(initial.bits)
+		niSame.Store(initial.same)
+		niOther.Store(initial.other)
+		niEarlier.Store(initial.early)
+		niGt1.Store(initial.gt1)
+		niGt10.Store(initial.gt10)
+		niGt40.Store(initial.gt40)
+	}()
+	reports := niReport.Load()
+	defer niReport.Store(reports)
+	want := initial
+	start := time.Unix(1, 0)
+	delays := []int{-1, 0, 1, 2, 10, 11, 40, 41}
+	for b := 0; b < 2048; b++ {
+		first := b%2 == 0
+		variant := b / 2
+		base := uint32(b * 64)
+		prefix := variant % 17
+		delay := delays[(variant/17)%len(delays)]
+		ev := niEvent{uint64(2*b + 1), start.Add(time.Duration(b) * time.Second)}
+		later := niEvent{ev.seq + 1, ev.at.Add(time.Duration(delay) * time.Millisecond)}
+		var lane, all []uint32
+		var bitmap uint64
+		// 对同一组相交关系交换处理顺序。按集合归属计数，不读取发送环形缓冲区。
+		for i := 0; i < 64; i++ {
+			id, ok := s.Register([]byte{1}, false, uint32(1+i%4), ev.at)
+			if !ok || id != base+uint32(i+1) {
+				t.Fatal("identifier assignment")
+			}
+			want.source++
+			a := i < prefix || ((i+variant)%5 < 3)
+			p := (3*i+variant)%7 < 4
+			if a && i >= prefix {
+				bitmap |= uint64(1) << (i - prefix)
+			}
+			if p {
+				lane = append(lane, id, id)
+			}
+			all = append(all, id, id)
+			if !a || (!first && p) {
+				continue
+			}
+			want.retired++
+			if i >= prefix {
+				want.bits++
+			}
+			if p {
+				want.same++
+				continue
+			}
+			want.other++
+			if delay < 0 {
+				want.early++
+			}
+			if delay > 1 {
+				want.gt1++
+			}
+			if delay > 10 {
+				want.gt10++
+			}
+			if delay > 40 {
+				want.gt40++
+			}
+		}
+		if base >= arqWindow {
+			// 槽位复用后，旧标识不能匹配当前批次。
+			stale := base + 1 - arqWindow
+			s.Feedback([]uint32{stale, stale + 63}, nil, ev)
+			if s.live != 64 {
+				t.Fatal("stale receipt changed live data")
+			}
+		}
+		if !first {
+			s.Feedback(lane, nil, ev)
+		}
+		s.ApplySymAck(base+uint32(prefix), bitmap, ev)
+		s.ApplySymAck(base+uint32(prefix), bitmap, ev)
+		if first {
+			s.Feedback(lane, nil, ev)
+		}
+		s.Feedback(all, nil, later)
+		if got := read(); got != want {
+			t.Fatalf("batch %d: got %+v, want %+v", b, got, want)
+		}
+		if s.live != 0 || s.InflightCount() != 0 {
+			t.Fatalf("batch %d left live state", b)
+		}
+	}
+}

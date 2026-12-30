@@ -1,0 +1,29 @@
+\subsection{Testing three changes to the receiver}
+\label{sec:takeaways}
+
+Each variant keeps Full's sender and encoding. \emph{Slack}
+includes only lane ACKs due within 2\ms{} on a session-only
+trigger. For a standalone session trigger, \emph{Loss}
+requires 4\% estimated loss or a gap lasting 12\ms{}.
+Piggybacking remains possible. Sparse reverse traffic limits
+loss samples. \emph{Hold} keeps the previous standalone ACK
+lane if eligible, with measured RTT and score each within
+2\ms{} of the best lane's. \emph{Joint} combines all three.
+Both Return 20 studies reuse one Full run per round.
+
+\paragraph{Effects at equal delays.}
+The median number of session-triggered writes carrying early
+lane reports fell from 76.5 with Full to 15.5 with Slack,
+24.5 with Loss and five with Joint. Slack still increased
+return bytes by 18.47\%, while Loss saved 6.98\%
+(Table~\ref{tab:gates}).
+
+Both groups cut their rates in one of 32 Full transfers,
+30 with Slack, 29 with Loss and all 32 with Joint. During
+400--600\ms{}, Joint submitted 26.5\mbps{} versus 46.6\mbps{}
+for Full (Fig.~\ref{fig:gates}a). Joint reduced goodput by
+10.32\% [8.68, 11.93]. Hold reduced median
+path switches from four to 1.5.
+
+In Return 20, all five policies sent standalone ACKs on A.
+Joint raised return bytes by 8.53\% [5.35, 11.80].

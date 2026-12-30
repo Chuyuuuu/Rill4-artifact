@@ -1,0 +1,43 @@
+{
+  "study": {
+    "go": "go version go1.27.5 darwin/arm64",
+    "sources": {
+      "r4": "6bcbd87d38aa496b11bf6673c4e7c889870e4af5"
+    },
+    "binaries": {
+      "r4-arm64": "54c8e7a6ccca4c87aef9cd6ebc9a07450cf35c446620b09bc1c0aa86b0f488f9",
+      "r4-amd64": "f9d81a376f320ee18305fdd1638adfab4887ce9e598f43f39c7da2aa217e1129"
+    },
+    "build.py": "d056b5faec75abf51bbb5e0ed4a9f3dcf9e3f05c586af05b0a3b4753caf44820",
+    "endpoint.go.in": "8082eadd9d8e39d8af3cfa66a845fe1c07eeef5c83d08e9f5abe596e0f51d497"
+  },
+  "diagnostic": {
+    "go": "go version go1.27.5 darwin/arm64",
+    "sources": {
+      "r4": "6bcbd87d38aa496b11bf6673c4e7c889870e4af5"
+    },
+    "binaries": {
+      "r4-arm64": "aed7e4ccea7a3e39cce854bc2396849597fc52dc95f960af0bb5c3c4d5e77b36"
+    },
+    "build.py": "d056b5faec75abf51bbb5e0ed4a9f3dcf9e3f05c586af05b0a3b4753caf44820",
+    "endpoint.go.in": "8082eadd9d8e39d8af3cfa66a845fe1c07eeef5c83d08e9f5abe596e0f51d497",
+    "diagnostic_build.py": "caf2331bb73dfe1fa50c0e34ae3f9bbfc4ba635f6487a348838c33e9be2cd5c8"
+  },
+  "picoquic": {
+    "sha256": "e1cc147c4bc04d06676844ba1d34e68ec7739ffa11583d93c3eb6161acc9b3c4",
+    "picoquic": "24015d060e913d2bc9d72e5b732ff84af79f91ec",
+    "picotls": "e446233b4100ebcdec60901c05bfb7f4cd369c5d",
+    "cmake": "3.25.1",
+    "target": "Linux arm64",
+    "openssl": "3.0.22 static"
+  },
+  "iproute2": {
+    "version": "6.19.0",
+    "tar_xz": "9332213d35480b647086a70c302de8568de83455a98774d35de216c4ce191006",
+    "tc_second_host": "3d37853811220da3d7c03eebd786b7036db7a2b047cf68ee01fdf38155a1140c"
+  },
+  "before_namespace_cleanup_revision": {
+    "lab.py": "1ac2dc7d95a75d3f3116d11e8084528c9e6bfec6b02b122fe5b7c76b17d81483",
+    "pico_lab.py": "c1f1e9353ce30197e12c3f3a47848358980c26453cd4d23864aac61639fd7e55"
+  }
+}

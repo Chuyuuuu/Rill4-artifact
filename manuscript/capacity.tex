@@ -1,0 +1,28 @@
+\subsection{How much does a second path add?}
+\label{sec:capacity}
+
+We compared four Rill/4 lanes on A with two per path, keeping
+Full feedback. We also ran \texttt{picoquic}
+HTTP/3~\cite{pico} with BBR and CUBIC. Eight configurations
+and 20 randomized rounds per condition yielded 960 remote
+attempts. All 240 multipath HTTP/3 transfers validated both
+paths. Two single-path CUBIC requests failed in Burst. We
+compare path counts within stacks because only Rill/4 timed
+digest verification.
+
+\paragraph{Independent capacity.}
+On two 24\mbps{} links with 40\ms{} RTTs, a second path raised
+Rill/4 goodput by 82.32\% [77.56, 86.86]. The BBR and CUBIC
+controls gained 72.89\% and 73.21\%, respectively.
+Table~\ref{tab:capacity} reports medians, whereas
+Eq.~\eqref{eq:estimand} averages within-round log ratios. With
+B at 160\ms{}, Rill/4 gained 64.62\% [63.41, 66.05] over A
+alone. Adding 5\% independent loss in both directions at these
+RTTs left a gain of 62.58\% [60.42, 64.75].
+
+\paragraph{Shared capacity.}
+When A and B shared a bottleneck, Rill/4 gained 0.29\%
+$[-0.71,1.55]$. Both HTTP/3 changes were below 0.5\% in
+magnitude. In Equal, both Rill/4 interfaces exceeded 41\mbps{}
+at the median. Comparing the specialized 1-RTT interface with
+Std gave $-0.65\%$ $[-4.03,2.88]$. We next hold path count fixed.

@@ -1,0 +1,33 @@
+\subsection{How much evidence arrived earlier?}
+
+All 1,536 primary transfers completed. Across the 384 Full
+transfers, 1,194,612 symbols were registered. The session
+handler released 159,994 first (13.39\% [13.23, 13.56]), and
+159,021 of these matched a lane ACK in the same record
+(99.39\% [99.17, 99.55]). By Eq.~\eqref{eq:account}, at most
+973 symbols had earlier session evidence, or 0.81 [0.60, 1.11]
+per thousand registrations. Of these candidates, 886 matched
+in a different record, including 378 more than 10\ms{} later.
+The other 87 remained unmatched.
+
+In Shared, 798 per thousand were session-first but only
+0.02 lacked a same-record match (Fig.~\ref{fig:overlap}a,b).
+In Return 20 these counts were 97 and 4.36 per thousand.
+
+\subsection{Goodput and return traffic}
+
+Across conditions, Full gained 1.49\% in goodput over Path.
+The bootstrap interval [0.11, 3.07]\% excluded zero. The
+Student interval $[-0.06,3.07]\%$ included it. Return bytes
+per MiB rose 13.87\% [13.03, 14.68] and total bytes per
+application byte changed by $-0.03\%$ $[-0.17,0.10]$.
+Full/Prefix gave $+0.33\%$ $[-0.28,0.95]$ in goodput.
+
+Only Equal had a simultaneous Full/Path interval above zero
+(Fig.~\ref{fig:overlap}c). The gain was 10.16\% [1.08, 20.05].
+Excluding two flagged blocks left 7.49\% [4.47, 10.39].
+Ignoring session reports left a gain of 9.88\% [5.28, 16.53]
+over Path across all 32 rounds. Only 17 of the 32,075
+session-first releases in Equal lacked a same-record match.
+All 17 matched within 10\ms{}. No session ACK canceled a
+queued repair in Equal.

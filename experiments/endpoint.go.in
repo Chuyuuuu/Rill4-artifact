@@ -1,0 +1,351 @@
+// This file is compiled only in the temporary research build. One process hosts
+// one endpoint of one trial. Control messages travel on stdin/stdout, never in-band.
+package rill
+
+import (
+    "bufio"
+    "bytes"
+    "context"
+    "crypto/ed25519"
+    crand "crypto/rand"
+    "crypto/sha256"
+    "encoding/binary"
+    "encoding/json"
+    "errors"
+    "fmt"
+    "io"
+    "log"
+    "math/rand/v2"
+    "net"
+    "os"
+    "runtime"
+    "sync/atomic"
+    "syscall"
+    "time"
+
+    "github.com/metacubex/quic-go"
+)
+
+var niMode string
+var niSource, niReport, niRetired, niBits, niCancel, niRxDup, niRetry, niCross atomic.Uint64
+var niFrameID, niSame, niOther, niGt1, niGt10, niGt40, niEarlier atomic.Uint64
+type niEvent struct { seq uint64; at time.Time }
+type niReceipt struct { id uint32; event niEvent }
+
+// 在发送端原有锁内跟踪正反馈。仅记录首次注销和第一次匹配的路径确认。
+func (s *arqSender) niRetireLocked(id uint32, event niEvent) {
+    k:=id&(arqWindow-1)
+    if sl:=&s.ring[k];sl.id==id && sl.buf!=nil {
+        s.niSeen[k]=niReceipt{id,event}
+    }
+    s.ackLocked(id)
+}
+func (s *arqSender) niMatchLocked(id uint32, event niEvent) {
+    m:=&s.niSeen[id&(arqWindow-1)]
+    if m.id!=id || m.event.seq==0 {return}
+    if m.event.seq==event.seq {
+        niSame.Add(1)
+    } else {
+        niOther.Add(1)
+        d:=event.at.Sub(m.event.at)
+        if d<0 {niEarlier.Add(1)}
+        if d>time.Millisecond {niGt1.Add(1)}
+        if d>10*time.Millisecond {niGt10.Add(1)}
+        if d>40*time.Millisecond {niGt40.Add(1)}
+    }
+    *m=niReceipt{}
+}
+var niData []byte
+const niTarget = "object.invalid:443"
+const niSNI = "study.invalid"
+const niSize = 16 << 20
+
+type niRequest struct {
+    Op, Mode, Addr, Alt string
+    Peer []byte
+    Server bool
+    Lanes, N, Count int
+    Up bool
+    Initial, Max float64
+}
+
+type niRow map[string]any
+func niEmit(row niRow) {
+    if json.NewEncoder(os.Stdout).Encode(row) != nil { os.Exit(2) }
+}
+
+func niCPU() int64 {
+    var v syscall.Rusage
+    if syscall.Getrusage(syscall.RUSAGE_SELF,&v)!=nil { panic("getrusage") }
+    return v.Utime.Nano()/1000 + v.Stime.Nano()/1000
+}
+
+// A single request names a length and direction. The server can never dial
+// a requested destination. Upload completion includes receipt of its digest.
+func niOrigin(c io.ReadWriteCloser) {
+    defer c.Close()
+    var req [5]byte
+    if _,err:=io.ReadFull(c,req[:]);err!=nil{return}
+    n:=int(binary.BigEndian.Uint32(req[1:]))
+    if n<1 || n>niSize{return}
+    if req[0]==0 {
+        _,_=io.CopyN(c,bytes.NewReader(niData[:n]),int64(n))
+    } else if req[0]==1 {
+        h:=sha256.New()
+        if _,err:=io.CopyN(h,c,int64(n));err==nil { _,_=c.Write(h.Sum(nil)) }
+    }
+}
+
+func niFixture(_ context.Context, target string) (net.Conn,error) {
+    if target!=niTarget {return nil, errors.New("unexpected target")}
+    app,peer:=net.Pipe()
+    go niOrigin(peer)
+    return app,nil
+}
+
+type niEndpoint struct{
+    srv *Server
+    cli *Client
+    q *quic.Conn
+    tcp *net.TCPConn
+    sockets []*net.UDPConn
+    cfg niRequest
+}
+
+func niBaseline(addr string) bool {
+    host,_,err:=net.SplitHostPort(addr)
+    ip:=net.ParseIP(host)
+    return err==nil && (ip.IsLoopback() || ip.IsPrivate())
+}
+
+func (e *niEndpoint) init(id *Identity) error {
+    c:=e.cfg
+    opt:=SessionOptions{Lanes:c.Lanes,InitialMbps:c.Initial,MaxMbps:c.Max,
+        Cover:CoverStdQUIC,DisableRacing:true,HasAlternate:c.Alt!="",FastOpen:true,
+        Stealth:StealthStandard,MimicServerName:niSNI,QuicCC:"rill"}
+    opt.normalize()
+    ctx,cancel:=context.WithTimeout(context.Background(),12*time.Second)
+    defer cancel()
+
+    // Unencapsulated references are restricted to the private laboratory.
+    if niMode=="tcp" || niMode=="mptcp" || niMode=="quic" {
+        if !niBaseline(c.Addr){return errors.New("private test address required")}
+        if niMode=="quic" {
+            if c.Server{
+                tc,err:=buildQUICServerTLSConfig(id,niSNI)
+                if err!=nil{return err}
+                ln,err:=quic.ListenAddr(c.Addr,tc,defaultStdQUICConfig())
+                if err!=nil{return err}
+                go func(){
+                    qc,err:=ln.Accept(context.Background())
+                    if err!=nil{return}
+                    for{st,err:=qc.AcceptStream(context.Background());if err!=nil{return};go niOrigin(st)}
+                }()
+            }else{
+                qc,err:=quic.DialAddr(ctx,c.Addr,buildQUICClientTLSConfig(id,niSNI),defaultStdQUICConfig())
+                if err!=nil{return err}
+                e.q=qc
+            }
+            return nil
+        }
+        if c.Server {
+            cfg:=net.ListenConfig{}
+            cfg.SetMultipathTCP(niMode=="mptcp")
+            addr:=c.Addr
+            if niMode=="mptcp" {
+                // lab.py checks the parent namespace before dropping privilege.
+                ns,err:=os.Readlink("/proc/self/ns/net")
+                if err!=nil || os.Getenv("LAB_SERVER_NS")!=ns || addr!="10.91.1.1:19404" {
+                    return errors.New("private namespace required")
+                }
+                devs,err:=net.Interfaces()
+                if err!=nil || len(devs)!=3{return errors.New("lab interfaces missing")}
+                for _,dev:=range devs {
+                    if dev.Name!="lo" && dev.Name!="ns0" && dev.Name!="ns1" {return errors.New("unexpected device")}
+                }
+                _,port,_:=net.SplitHostPort(addr)
+                addr="0.0.0.0:"+port
+            }
+            ln,err:=cfg.Listen(ctx,"tcp4",addr)
+            if err!=nil{return err}
+            go func(){
+                defer ln.Close()
+                app,err:=ln.Accept()
+                if err==nil{niOrigin(app)}
+            }()
+        } else {
+            dial:=net.Dialer{}
+            dial.SetMultipathTCP(niMode=="mptcp")
+            a,err:=dial.DialContext(ctx,"tcp4",c.Addr)
+            if err!=nil{return err}
+            e.tcp=a.(*net.TCPConn)
+            mp,err:=e.tcp.MultipathTCP()
+            if err!=nil||mp!=(niMode=="mptcp"){return errors.New("unexpected TCP type")}
+        }
+        return nil
+    }
+    if c.Server {
+        e.srv=&Server{Identity:id,Options:opt,DialFunc:niFixture}
+        for _,addr:=range []string{c.Addr,c.Alt}{
+            if addr==""{continue}
+            nw:="udp4"
+            if addr[0]=='['{nw="udp6"}
+            a,err:=net.ResolveUDPAddr(nw,addr);if err!=nil{return err}
+            u,err:=net.ListenUDP(nw,a);if err!=nil{return err}
+            e.sockets=append(e.sockets,u)
+        }
+        ready:=make(chan error,1)
+        go func(){ready<-e.srv.Serve(e.sockets...)}()
+        select{case err:=<-ready:if err!=nil{return err};return errors.New("listener exited")
+        case <-time.After(35*time.Millisecond):}
+        return nil
+    }
+    cli:=&Client{Identity:id,Options:opt,Server:c.Addr,Alternate:c.Alt,TCPMode:"off"}
+    cli.ctx,cli.cancel=context.WithCancel(context.Background())
+    cli.dialer.Timeout=6*time.Second
+    e.cli=cli
+    if _,err:=cli.getSession();err!=nil{return err}
+    until:=time.Now().Add(4*time.Second)
+    for time.Now().Before(until){
+        if cli.Snapshot().ActiveLanes>=c.Lanes {break}
+        time.Sleep(10*time.Millisecond)
+    }
+    return nil
+}
+
+func (e *niEndpoint) measure(c niRequest) niRow {
+    if c.N<1||c.N>niSize||c.Count<1||c.Count>8{return niRow{"error":"workload"}}
+    expected:=sha256.Sum256(niData[:c.N])
+    var req [5]byte
+    if c.Up {req[0]=1}
+    binary.BigEndian.PutUint32(req[1:],uint32(c.N))
+    type result struct{good bool;n,first int64}
+    results:=make(chan result,c.Count)
+    start:=time.Now()
+    for i:=0;i<c.Count;i++ {
+        go func(){
+            r:=result{}
+            defer func(){results<-r}()
+            var st io.ReadWriteCloser
+            var err error
+            if e.tcp!=nil {st=e.tcp} else if e.q!=nil {
+                st,err=e.q.OpenStream()
+            } else{
+                st,err=e.cli.session.OpenStream(niTarget,req[:])
+            }
+            if err!=nil{return}
+            defer st.Close()
+            if e.q!=nil || e.tcp!=nil {
+                if n,err:=st.Write(req[:]);err!=nil || n!=len(req){return}
+            }
+            if c.Up{
+                r.n,err=io.CopyN(st,bytes.NewReader(niData[:c.N]),int64(c.N))
+                if err!=nil{return}
+                var ack [32]byte
+                _,err=io.ReadFull(st,ack[:])
+                r.good=err==nil && ack==expected
+            }else{
+                h:=sha256.New()
+                var first [1]byte
+                if _,err=io.ReadFull(st,first[:]);err!=nil{return}
+                r.first=time.Since(start).Microseconds()
+                h.Write(first[:])
+                r.n,err=io.CopyN(h,st,int64(c.N-1))
+                r.n++
+                r.good=err==nil && bytes.Equal(h.Sum(nil),expected[:])
+            }
+        }()
+    }
+    ok:=true
+    var delivered,ttfb int64
+    for i:=0;i<c.Count;i++{
+        r:=<-results
+        ok=ok&&r.good
+        delivered+=r.n
+        if r.first>ttfb {ttfb=r.first}
+    }
+    return niRow{"ok":ok,"bytes":delivered,"elapsed_us":time.Since(start).Microseconds(),"first_us":ttfb}
+}
+
+func (e *niEndpoint) stats() niRow {
+    res:=niRow{"cpu_us":niCPU(),"gomaxprocs":runtime.GOMAXPROCS(0)}
+    var s *Session
+    if e.cli!=nil{s=e.cli.session}
+    if e.srv!=nil{e.srv.sessions.Range(func(_,v any) bool {s=v.(*Session);return false})}
+    if s==nil{return res}
+    t:=&s.Stats
+    res["tx"]=t.WireTxBytes.Load()
+    res["retx"]=t.Retransmits.Load()
+    res["race"]=t.RacedPackets.Load()
+    res["lost"]=t.PktsLost.Load()
+    res["acked"]=t.PktsAcked.Load()
+    res["rotations"]=t.LaneRotations.Load()
+    res["sources"]=niSource.Load()
+    res["reports"]=niReport.Load()
+    res["retired"]=niRetired.Load()
+    res["bits"]=niBits.Load()
+    res["cancel"]=niCancel.Load()
+    res["same"]=niSame.Load()
+    res["other"]=niOther.Load()
+    res["gt1"]=niGt1.Load()
+    res["gt10"]=niGt10.Load()
+    res["gt40"]=niGt40.Load()
+    res["earlier"]=niEarlier.Load()
+    res["dup"]=niRxDup.Load()
+    res["retry"]=niRetry.Load()
+    res["cross"]=niCross.Load()
+    res["peak_oo"]=t.PeakOOBytes.Load()
+    res["unsent"]=t.UDPUnsent.Load()
+    v4,v6,nf:=0,0,0
+    var tx4,tx6 uint64
+    s.stateMu.Lock()
+    for _,l:=range s.lanes {
+        if l.phase!=laneActive{continue}
+        if l.fastQUIC!=nil{nf++}
+        if l.isV6{v6++;tx6+=l.txBytes.Load()}else{v4++;tx4+=l.txBytes.Load()}
+    }
+    s.stateMu.Unlock()
+    res["v4"],res["v6"],res["fast"]=v4,v6,nf
+    res["tx4"],res["tx6"]=tx4,tx6
+    return res
+}
+
+func StudyEndpoint(){
+    log.SetOutput(io.Discard)
+    if len(os.Args)!=2 || os.Args[1]!="study" {return}
+    // All keys exist only for the lifetime of one process. Only the public
+    // halves are exchanged out of band through the experiment orchestrator.
+    pub,priv,err:=ed25519.GenerateKey(crand.Reader);if err!=nil {panic("random source")}
+    niData=make([]byte,niSize)
+    source:=rand.NewChaCha8(sha256.Sum256([]byte("rill-ni-object-v1")))
+    _,_=io.ReadFull(source,niData)
+    niEmit(niRow{"hello":pub})
+    sc:=bufio.NewScanner(os.Stdin)
+    var e niEndpoint
+    for sc.Scan() {
+        var c niRequest
+        if err:=json.Unmarshal(sc.Bytes(),&c);err!=nil{break}
+        switch c.Op {
+        case "start":
+            if niMode!="" || len(c.Peer)!=32 || c.Lanes<1 || c.Lanes>8 {return}
+            niMode=c.Mode
+            e.cfg=c
+            id,err:=NewIdentityFromKeys(c.Server,priv,c.Peer,"")
+            if err==nil{err=e.init(id)}
+            if err!=nil{niEmit(niRow{"error":fmt.Sprintf("start:%T",err)});return}
+            niEmit(e.stats())
+        case "stats":
+            niEmit(e.stats())
+        case "run":
+            niEmit(e.measure(c))
+        case "stop":
+            if e.cli!=nil{e.cli.Close()}
+            if e.srv!=nil{e.srv.Close()}
+            for _,s:=range e.sockets{s.Close()}
+            if e.q!=nil{_ = e.q.CloseWithError(0,"")}
+            niEmit(niRow{"stopped":true})
+            return
+        default: return
+        }
+    }
+}

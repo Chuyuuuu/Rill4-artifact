@@ -1,0 +1,69 @@
+\section{Introduction}
+\label{sec:intro}
+
+When an IPv4 path stalls, a multipath sender may retry the
+same bytes over IPv6. Rate control requires knowing which
+transmission arrived, whereas buffer release needs
+confirmation of either copy. Multipath transports and
+multi-layer overlays such as MPTCP~\cite{mptcp,architecture},
+QUIC-FEC~\cite{symbolack,holzing} and nested QUIC
+tunnels~\cite{quictunnels,masque,nested} assign loss detection
+and congestion control to per-path packet acknowledgments
+(ACKs), while connection- or session-level reports confirm
+delivery. Once a single receiver scheduler packs both reports
+into outgoing packets, delivery evidence and feedback timing
+become coupled. A session report may release buffered data
+earlier, or its deadline may change when per-path ACKs reach
+the sender.
+
+We designed and implemented Rill/4~\cite{rill} to isolate this
+coupling in an end-to-end transport, without kernel changes or
+single-connection multipath support on the wire. Rill/4 carries
+reliable streams over independent QUIC connections. Each unit
+of reliable data, or \emph{symbol}, keeps a session-wide
+identifier on retransmission. Packets are acknowledged per
+connection, while symbols are reported for the whole session
+(Fig.~\ref{fig:architecture}). Four connections on one
+24\mbps{} path delivered a median goodput of 22.12\mbps{}. The
+median rose to 41.76\mbps{} when we split the connections
+across two independent paths and fell to 21.97\mbps{} when the
+paths shared a bottleneck.
+
+On two 40\ms{} paths, session ACKs raised goodput by 10.16\%.
+However, a 9.88\% gain remained even when the sender ignored
+every session report. That gap motivates separating what a
+report confirms from when the receiver sends feedback in
+dual-feedback transports.
+
+\subsection*{Contributions}
+
+\noindent\textbf{1. Protocol and implementation.}
+Our Go client and server coordinate cross-connection recovery
+and stream reassembly over independent QUIC connections, with
+separate per-family congestion controllers under a shared
+session rate ceiling.
+
+\noindent\textbf{2. Separating delivery evidence from ACK timing.}
+Either report can release the same repair entry, and one
+scheduler deadline can advance both. Record-level overlap is
+bounded after release. Scheduling, wire encoding and sender
+processing are varied independently in a factorial design
+applicable to other dual-feedback transports.
+
+\noindent\textbf{3. Mechanism, policy and boundary evaluation.}
+Traces and a controller intervention link the equal-delay gain
+to fewer simultaneous startup rate cuts. We separate routing
+and buffering effects and trace the reversal at 40/240\ms{}.
+A revised policy is then evaluated on short, long, wide-area
+and CUBIC-competing transfers to establish where the results
+apply.
+
+\begin{figure*}[t]
+\centering
+\fig{\textwidth}{architecture}
+\caption{Top, a repair changes lanes and packet number but
+keeps symbol 73. One record can confirm both. Bottom, the
+first two tests can end an update before the round boundary.
+Only lane feedback drives the controller.}
+\label{fig:architecture}
+\end{figure*}

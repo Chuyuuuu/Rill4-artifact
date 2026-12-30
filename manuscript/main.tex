@@ -1,0 +1,54 @@
+\documentclass[10pt,twocolumn]{article}
+\input{style}
+\newcommand*{\AuthorEntry}[3]{%
+  \begin{tabular}[t]{@{}c@{}}
+    {\normalsize\bfseries #1}\\[1pt]
+    \parbox[c][34pt][c]{.224\textwidth}{\centering #2\par}\\[1pt]
+    \href{mailto:#3}{#3}%
+  \end{tabular}}
+\newcommand*{\AuthorSep}{\hfill}
+\pdfstringdefDisableCommands{%
+  \def\AuthorEntry#1#2#3{#1}%
+  \def\AuthorSep{, }}
+\input{byline}
+\newcommand{\PaperTitle}{Rill/4: Separating Delivery Information from ACK Timing in Multipath Transport over QUIC}
+\hypersetup{pdftitle={\PaperTitle},pdfauthor={\PaperAuthors},pdfsubject={Computer networking and Internet architecture},
+             pdfkeywords={Multipath transport, QUIC, selective retransmission, acknowledgments, congestion control}}
+% Keep a heading's PDF destination in the same column as its first lines.
+\newcommand{\KeepSectionAnchor}{%
+  \par\penalty0\relax
+  \ifdim\dimexpr\pagegoal-\pagetotal\relax<3\baselineskip
+    \newpage
+  \fi}
+\AddToHook{cmd/section/before}{\KeepSectionAnchor}
+\AddToHook{cmd/subsection/before}{\KeepSectionAnchor}
+\begin{document}
+\twocolumn[{
+\noindent{\fontsize{21}{24}\selectfont\sffamily\bfseries\color{ink}
+Rill/4: Separating Delivery Information from\\
+ACK Timing in Multipath Transport over QUIC\par}
+\ifx\PaperAuthors\empty\else
+  \vspace{7pt}{\noindent\small\PaperAuthors\par}
+\fi
+\ifx\PaperCorrespondingNote\empty\else
+  \vspace{2pt}{\noindent\footnotesize\PaperCorrespondingNote\par}
+\fi
+\vspace{8pt}
+\noindent\textbf{\sffamily\color{ink}Abstract}\enspace\input{abstract}\par
+\vspace{5pt}
+\noindent{\small\textbf{\sffamily\color{ink}Keywords}\enspace Multipath transport, QUIC, selective retransmission, acknowledgments, congestion control\par}
+\vspace{4pt}
+\noindent{\color{ink}\rule{\textwidth}{.65pt}}\par
+\vspace{5pt}
+}]
+\thispagestyle{plain}
+\input{introduction}
+\input{architecture}
+\input{mechanism}
+\input{design}
+\input{feedback}
+\input{performance}
+\input{discussion}
+\input{declarations}
+\input{references}
+\end{document}

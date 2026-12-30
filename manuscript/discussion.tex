@@ -1,0 +1,45 @@
+\section{Receiver policies and a revised startup rule}
+\label{sec:discussion}
+\input{gates}
+% Keep the two single-column plots close to the receiver and WAN results.
+\begin{figure}[t]
+\centering
+\fig{\columnwidth}{gates}
+\caption{ACK writes and submitted UDP payload per 20\,ms
+on the remote host. Lines show medians across 32 runs.
+Bands cover the middle half for Full and Joint.}
+\label{fig:gates}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\fig{\columnwidth}{field}
+\caption{Two sites. Pacing and UDP rates in Mbit/s at 100\,ms
+steps from the first large send. Medians and middle halves
+of eight rounds. Panel (a) adds 40\,ms on both paths.}
+\label{fig:field}
+\end{figure}
+
+\input{absolute}
+\input{field}
+
+\input{exit-policy}
+
+\input{generalizability}
+
+\section{Conclusion}
+
+Rill/4 separates cross-connection repair from per-family
+congestion control. Lane ACKs covered 99.39\% of session-first
+releases in the same record. Retaining the session deadline
+and snapshot update raised goodput by 10.21\% and 4.45\% at
+40/40\ms{}, largely through fewer paired cuts at startup exit.
+The effect reversed at 40/240\ms{}, where repairs shifted
+toward the slower link and its last useful send came later.
+
+We recommend Piggy+Omit on independent links, where it saved
+about 15\% of return traffic in local 32\mib{} tests.
+Competition with CUBIC warrants an explicit budget. Our WAN
+evidence covers short flows at median RTTs of 226 and
+243\ms{}. Both groups stayed in startup for 274 of 279
+verified 4\mib{} downloads.

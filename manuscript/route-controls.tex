@@ -1,0 +1,53 @@
+\subsection{Holding the ACK route and frame limit fixed}
+\label{sec:route}
+
+We crossed Path and Timer with B's RTT (40 or 60\ms{}), B's
+frame limit in both directions (160 or 180) and two return
+policies in 32 randomized remote rounds. A stayed at 40\ms{}
+and 160 frames. Pin restricted standalone ACKs to active lanes
+on A, preserving their ranking. Other traffic kept its usual
+routes. All 35,101 timed standalone writes under Pin used A.
+
+We logged each member's pacing rate, outstanding bytes and
+\texttt{InflightCap} after budget allocation. Section~\ref{sec:cc} gives the limit.
+
+For one ACK policy, let $G_{d,q}^{a}$ and $G_{d,q}^{p}$
+denote geometric mean goodput under automatic and pinned
+routing, with RTT $d$ and limit $q$ on B. For
+$D_x=G_{60,160}^{x}/G_{40,160}^{x}$,
+\begin{equation}
+\label{eq:route}
+  \frac{G_{60,180}^{a}}{G_{40,160}^{a}}
+  =D_p\,\frac{D_a}{D_p}\,
+   \frac{G_{60,180}^{a}}{G_{60,160}^{a}}.
+\end{equation}
+We first vary delay under Pin, then allow automatic routing
+in the RTT comparison and finally add 20 frames at 40/60\ms{}.
+The order matters when these factors interact.
+Table~\ref{tab:route} reports all combinations.
+
+\paragraph{The trough persisted under Pin.}
+With 160 frames on each link at equal RTTs, both groups cut
+their rates in 31 of 32 Path transfers and three Timer transfers.
+At 400--600\ms{}, Path allowed 234\,KiB in flight and used
+130\,KiB, versus 348 and 313\,KiB for Timer
+(Fig.~\ref{fig:windows}). Median pacing targets were 27.5 and
+53.6\mbps{}, actual submissions 27.0 and 47.7\mbps{} and
+forward occupancy 24 and 73 frames per queue.
+
+At 40/60\ms{} neither policy cut both groups. Pacing targets
+converged to 52.7 and 53.1\mbps{}. The Timer/Path difference
+fell from $+11.57\%$ [8.51, 14.71] to $+0.43\%$ $[-1.76,2.67]$.
+With Path, 28 of 32 groups on A and 16 on B exited early on
+loss. The remaining 16 on B drained on excess loss. Their
+previous queue estimates peaked at 9.68\ms{}, below the
+12\ms{} threshold for Eq.~\eqref{eq:factor}.
+
+\paragraph{Contributions to the recovery.}
+Path gained 12.45\% [10.84, 14.08] between the original
+settings (Table~\ref{tab:route}). Under Pin, delay alone
+accounted for $+11.00\%$ [9.28, 12.76]. Automatic routing
+changed that ratio by $-0.47\%$ $[-2.94,2.05]$, and the extra
+20 frames added $+1.79\%$ [0.37, 3.22]. For Timer, the
+corresponding changes of $-0.08\%$, $+0.64\%$ and $+2.79\%$
+compound to $+3.37\%$.

@@ -1,0 +1,18 @@
+\subsection{Separating the deadline from the bytes}
+\label{sec:factor}
+
+Path, Timer, Piggy and Full vary the session deadline and
+field presence independently (Table~\ref{tab:arms}). Timer
+updates the last snapshot time and gap flags so each deadline
+fires once. It omits the field and suppresses empty writes.
+Piggy includes the report only on another trigger. Pad
+reserves its length with legal padding. Ignore discards the
+report at the sender. All retain the lane gap hint and
+ordinary padding rules.
+
+After twelve exploratory rounds we recorded two planned
+40/40\ms{} contrasts, Timer/Path and Full/Timer, with a
+5\% band for the latter. The timing study used 48 fresh
+remote rounds and 32 guest rounds at six RTTs on B with A
+fixed at 40\ms{}. We divide Full/Piggy by Timer/Path to
+estimate the interaction between deadline and field.

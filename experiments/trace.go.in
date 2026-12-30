@@ -1,0 +1,97 @@
+// Monotonic event clock for one endpoint of a single lab transfer (Linux).
+package rill
+
+import (
+    "sync/atomic"
+    "os"
+    "time"
+    "golang.org/x/sys/unix"
+)
+
+// One producer owns each slot. Only complete rows are exported, after settlement.
+type traceSlot struct {
+    n atomic.Uint32
+    v [32]int64
+}
+var trBuffer [16384]traceSlot
+var trNext atomic.Uint32
+var trOrigin time.Time
+var trBase, trError int64
+var trServer,trOmit bool
+
+func trMono() int64 {
+    var ts unix.Timespec
+    if unix.ClockGettime(unix.CLOCK_MONOTONIC,&ts)!=nil { panic("CLOCK_MONOTONIC") }
+    return ts.Nano()
+}
+
+func trCalibrate() (time.Time,int64,int64) {
+    var origin time.Time
+    var base, span int64
+    for i:=0; i<64; i++ {
+        a:=trMono()
+        t:=time.Now()
+        b:=trMono()
+        if i==0 || b-a<span {origin=t; base=a+(b-a)/2;span=b-a}
+    }
+    return origin,base,span
+}
+func trInit(server bool) {
+    trServer=server
+    trOmit=server && os.Getenv("LAB_OMIT_STARTUP_FACTOR")=="1"
+    for i:=range trBuffer { trBuffer[i].n.Store(0) }
+    trOrigin,trBase,trError=trCalibrate()
+}
+func trT(t time.Time) int64 {
+    if t.IsZero(){return 0}
+    return trBase+t.Sub(trOrigin).Nanoseconds()
+}
+func trB(b bool) int64 {if b{return 1};return 0}
+func trWrite(v ...int64) {
+    i:=trNext.Add(1)-1
+    if i>=uint32(len(trBuffer)) {return}
+    p:=&trBuffer[i]
+    if len(v)>len(p.v){panic("event too wide")}
+    copy(p.v[:],v)
+    p.n.Store(uint32(len(v)))
+}
+func trDump() niRow {
+    end,b,w:=trCalibrate()
+    n:=trNext.Load()
+    events:=make([][]int64,0,n)
+    for i:=uint32(0);i<n && i<uint32(len(trBuffer));i++{
+        p:=&trBuffer[i]
+        if l:=p.n.Load();l>0{events=append(events,p.v[:l])}
+    }
+    return niRow{"events":events,"count":n,"span_ns":trError,"end_span_ns":w,
+        "drift_ns":trT(end)-b,"server":trServer,"omit":trOmit}
+}
+
+type trCC struct {
+    branch int64
+    queue,base,wire,good,budget float64
+    rising,standing,best,startup bool
+    fail int64
+    unclipped float64
+}
+
+func (g *GroupCC) trTick(now time.Time, paths []*PathCC, limited bool) {
+    if !trServer {g.Tick(now,paths,limited);return}
+    before,state,round,a:=g.Rate,g.State,g.epoch.round,g.sample
+    prev,credit:=g.previousQueue,g.startupAdded
+    g.tr=trCC{queue:-1,startup:state==CCStartup}
+    g.Tick(now,paths,limited)
+    var cap,flight int64
+    for _,p:=range paths {cap+=int64(p.InflightCap);flight+=int64(p.Inflight)}
+    d:=g.tr
+    if g.tr.fail!=0 || g.tr.unclipped>0{
+        trWrite(10,trT(now),int64(g.ID),g.tr.fail,int64(g.tr.unclipped),int64(a.packets),int64(a.sameSubmit))
+    }
+    trWrite(5,trT(now),int64(g.ID),int64(state),int64(g.State),int64(before),int64(g.Rate),
+        int64(credit),int64(g.startupAdded),int64(g.horizon),int64(round),int64(g.epoch.round),
+        int64(a.delivered),int64(a.dropped),a.lastSent.Sub(a.firstSent).Nanoseconds(),
+        a.lastACK.Sub(a.firstACK).Nanoseconds(),trB(a.interrupted),trB(limited),
+        int64(prev*1e9),int64(d.queue*1e9),int64(d.base*1e9),int64(d.wire),int64(d.good),
+        int64(d.budget),d.branch,trB(d.rising),trB(d.standing),trB(d.best),cap,flight,
+        int64(g.CruiseRate),trMono())
+}

@@ -1,0 +1,1639 @@
+diff --git a/cmd/study/main.go b/cmd/study/main.go
+new file mode 100644
+--- /dev/null
++++ b/cmd/study/main.go
+@@ -0,0 +1,3 @@
++package main
++import "github.com/Chuyuuuu/Rill3/internal/rill"
++func main(){rill.StudyEndpoint()}
+diff --git a/internal/rill/arq.go b/internal/rill/arq.go
+--- a/internal/rill/arq.go
++++ b/internal/rill/arq.go
+@@ -41,6 +41,7 @@
+ // arqSender 只保留尚未确认的原始帧。不同路径的包号都可以确认同一序号，
+ // 但只有最近一次发送的丢失事件才能再次排队。
+ type arqSender struct {
++	niSeen                  [arqWindow]niReceipt
+ 	paths                   map[uint32]*sendQueue
+ 	live                    int
+ 	mu                      sync.Mutex
+@@ -114,6 +115,7 @@
+ 	}
+ 	s.link(&s.ring[id&(arqWindow-1)])
+ 	s.live++
++	niSource.Add(1)
+ 	s.inflight.Store(int32(s.next - s.oldest))
+ 	return id, true
+ }
+@@ -163,11 +165,14 @@
+ }
+ 
+ // 将同一批 SACK 中的送达与丢失合并处理，防止跨路径迟到的报告触发重复重传。
+-func (s *arqSender) Feedback(acked []uint32, lost []LostSymEvent) (wake bool) {
++func (s *arqSender) Feedback(acked []uint32, lost []LostSymEvent, event ...niEvent) (wake bool) {
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+ 	full := !s.CanAccept()
+ 	for _, id := range acked {
++		if len(event) > 0 {
++			s.niMatchLocked(id, event[0])
++		}
+ 		s.ackLocked(id)
+ 	}
+ 	s.advanceLocked()
+@@ -182,19 +187,32 @@
+ 
+ // 缺口可能来自不同 RTT 的路径。会话位图只确认已收到的帧，
+ // 丢包判断保留在各自路径的 SACK 及超时逻辑中。
+-func (s *arqSender) ApplySymAck(cum uint32, bitmap uint64) (wake bool) {
++func (s *arqSender) ApplySymAck(cum uint32, bitmap uint64, niEv niEvent) (wake bool) {
++	niReport.Add(1)
++	if niMode == "ignore" || niMode == "dueignore" {
++		return false
++	}
++	if niMode == "cum" {
++		bitmap = 0
++	}
++
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+ 	full := !s.CanAccept()
++	before, beforeLost := s.live, s.pending.Load()
+ 	if cum-s.oldest < s.next-s.oldest {
+ 		for id := s.oldest; id != nextSym(cum); id = nextSym(id) {
+-			s.ackLocked(id)
+-		}
+-	}
++			s.niRetireLocked(id, niEv)
++		}
++	}
++	afterCum := s.live
+ 	for bitmap != 0 {
+-		s.ackLocked(cum + 1 + uint32(bits.TrailingZeros64(bitmap)))
++		s.niRetireLocked(cum+1+uint32(bits.TrailingZeros64(bitmap)), niEv)
+ 		bitmap &= bitmap - 1
+ 	}
++	niRetired.Add(uint64(before - s.live))
++	niBits.Add(uint64(afterCum - s.live))
++	niCancel.Add(uint64(beforeLost - s.pending.Load()))
+ 	s.advanceLocked()
+ 	return full && s.CanAccept()
+ }
+@@ -286,6 +304,10 @@
+ 	} else {
+ 		dst = AppendSymTail(dst, sl.id, sl.buf[:sl.n])
+ 	}
++	niRetry.Add(1)
++	if sl.pathID != pathID {
++		niCross.Add(1)
++	}
+ 	sl.sentAt, sl.pathID, sl.retried = now, pathID, true
+ 	s.link(sl)
+ 	s.clearLostLocked(sl.id)
+@@ -345,6 +367,8 @@
+ 
+ // 接收端只需一位表示某序号已经交付或被跳过，负载的有序重组由 Stream 负责。
+ type arqReceiver struct {
++	ctlSince         time.Time
++	ctlLoss          atomic.Bool
+ 	mu               sync.Mutex
+ 	seen             [arqWindow / 64]uint64
+ 	cum, highest     uint32
+@@ -354,7 +378,7 @@
+ 	lastAck          time.Time
+ }
+ 
+-func (r *arqReceiver) HasGap() bool { return r.gap.Load() }
++func (r *arqReceiver) HasGap() bool { return niMode != "nogap" && niMode != "bare" && r.gap.Load() }
+ 
+ func (r *arqReceiver) OnSource(id uint32) bool {
+ 	r.mu.Lock()
+@@ -383,20 +407,37 @@
+ 		r.cum = next
+ 	}
+ 	r.gap.Store(r.cum != r.highest)
++	if ctl.loss {
++		if r.cum == r.highest {
++			r.ctlSince = time.Time{}
++		} else if !hadGap {
++			r.ctlSince = time.Now()
++		}
++	}
+ 	// 只有已通知过对端的缺口才需立即撤销。未报告就补齐的乱序沿用路径 ACK。
+ 	r.closedGap = r.closedGap || (hadGap && r.cum == r.highest && r.reportedGap)
++	if !trServer {
++		trWrite(7, trMono(), int64(id), int64(r.cum), int64(r.highest))
++	}
+ 	r.dirty = true
+ 	return true
+ }
+ 
+ func (r *arqReceiver) symAckDeadline(now time.Time) time.Time {
++	if niMode == "path" || niMode == "duepath" || niMode == "bare" || niMode == "piggy" {
++		return time.Time{}
++	}
+ 	r.mu.Lock()
+ 	defer r.mu.Unlock()
+ 	if r.closedGap {
+-		return now
++		trWrite(9, trT(now), 1)
++		return r.ctlDeadline(now, now)
+ 	}
+ 	if r.dirty && r.cum != r.highest {
+-		return r.lastAck.Add(maxAckDelay)
++		if !now.Before(r.lastAck.Add(maxAckDelay)) {
++			trWrite(9, trT(now), 2)
++		}
++		return r.ctlDeadline(now, r.lastAck.Add(maxAckDelay))
+ 	}
+ 	return time.Time{}
+ }
+@@ -408,6 +449,9 @@
+ 
+ // 顺序包由路径 ACK 确认。会话 ACK 只在出现缺口、补齐缺口或已有 ACK 可搭载时发送。
+ func (r *arqReceiver) SnapshotSymAck(now time.Time) (cum, highest uint32, bitmap uint64, ok bool) {
++	if niMode == "path" || niMode == "duepath" || niMode == "bare" {
++		return
++	}
+ 	r.mu.Lock()
+ 	defer r.mu.Unlock()
+ 	if !r.closedGap && (!r.dirty || now.Sub(r.lastAck) < maxAckDelay) {
+diff --git a/internal/rill/controls_test.go b/internal/rill/controls_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/rill/controls_test.go
+@@ -0,0 +1,71 @@
++package rill
++
++import (
++    "testing"
++    "time"
++)
++
++func testLane(id uint32, v6 bool, ms int) *laneState {
++    return &laneState{id:id,phase:laneActive,isV6:v6,cc:&PathCC{SRTT:time.Duration(ms)*time.Millisecond}}
++}
++
++func TestReturnPolicy(t *testing.T){
++    a,b:=testLane(1,false,41),testLane(2,true,40)
++    f:=&PathFabric{}
++    lanes:=[]*laneState{a,b}
++    now:=time.Now()
++    pick:=func(pin,hold bool)*laneState{
++        v,_:=f.ctlRank(lanes,now,0,false,1,pin,hold)
++        return v
++    }
++    if pick(false,false)!=b || pick(true,false)!=a || pick(false,true)!=a {t.Fatal("close RTTs")}
++    a.cc.SRTT=43*time.Millisecond
++    if pick(false,true)!=b {t.Fatal("hysteresis exceeded margin")}
++    a.cc.SRTT=41*time.Millisecond
++    a.cc.Quarantined=true
++    if pick(false,true)!=b {t.Fatal("ranking penalty ignored")}
++    a.phase=laneRetired
++    if pick(true,false)!=nil || pick(false,true)!=b {t.Fatal("retired lane")}
++}
++
++func TestSessionGate(t *testing.T){
++    ctl.loss=true
++    defer func(){ctl.loss=false}()
++    niMode="full"
++    r:=&arqReceiver{}
++    if !r.OnSource(1)|| !r.OnSource(3){t.Fatal("gap setup")}
++    now:=r.ctlSince
++    if now.IsZero() || r.symAckDeadline(now)!=now.Add(12*time.Millisecond){t.Fatal("gap threshold")}
++    r.ctlLoss.Store(true)
++    if r.symAckDeadline(now).After(now){t.Fatal("loss gate failed to open")}
++    r.ctlLoss.Store(false)
++    later:=now.Add(12*time.Millisecond)
++    if r.symAckDeadline(later).After(later) {t.Fatal("old gap still blocked")}
++    if _,_,_,ok:=r.SnapshotSymAck(later);!ok{t.Fatal("snapshot not available")}
++    if !r.OnSource(2)|| !r.ctlSince.IsZero() || !r.symAckDeadline(later).IsZero(){t.Fatal("gap closure bypassed gate")}
++    if _,_,_,ok:=r.SnapshotSymAck(later);!ok{t.Fatal("piggyback was blocked")}
++}
++
++func TestSlackBoundary(t *testing.T){
++    ctl.slack=true
++    defer func(){ctl.slack=false}()
++    now:=time.Now()
++    for _,tc:=range []struct{remain time.Duration;only,session,lossy,send bool}{
++        {2*time.Millisecond,true,true,false,true},
++        {2*time.Millisecond+1,true,true,false,false},
++        {10*time.Millisecond,true,false,false,true},
++        {10*time.Millisecond,false,true,false,true},
++        {8*time.Millisecond,true,true,true,true},
++        {8*time.Millisecond+1,true,true,true,false},
++    }{
++        l:=testLane(1,false,40)
++        l.rxAckDirty=true
++        l.rxAckDirtyFlag.Store(true)
++        l.rxLargest,l.rxCumAck,l.rxUnackedPkts=1,1,1
++        l.rxLargestAt=now
++        l.rxAckDeadline=now.Add(tc.remain)
++        s:=&Session{lanes:[]*laneState{l},epoch:now,ctlSession:tc.session,ctlLossy:tc.lossy}
++        got:=s.appendPendingAcks(nil,MaxPlaintext,now,true,tc.only)
++        if (len(got)>0)!=tc.send || l.rxAckDirty==tc.send {t.Fatalf("boundary %+v",tc)}
++    }
++}
+diff --git a/internal/rill/coupled_cc.go b/internal/rill/coupled_cc.go
+--- a/internal/rill/coupled_cc.go
++++ b/internal/rill/coupled_cc.go
+@@ -408,6 +408,7 @@
+ // GroupCC 只维护一套速率预算。常规调速保留在途反馈，检测到严重过载
+ // 后才隔离调整前的反馈。每条路径独立维护单调递增的发送字节数。
+ type GroupCC struct {
++	tr                                    trCC
+ 	ID                                    uint32
+ 	IsV6, IsTCP                           bool
+ 	State                                 CCState
+@@ -686,6 +687,7 @@
+ 	g.LastDeliveredBps = a.deliveryRate()
+ 	g.deliveryAt = a.lastACK
+ 	g.BaseRandomLoss, g.ProvenRandomLoss = 0, false
++	g.tr.branch = 1
+ 	g.drain(now, measured, resolution)
+ 	return true
+ }
+@@ -711,15 +713,33 @@
+ 	}
+ 	p := g.prev.loss()
+ 	if g.sample.loss() <= p || !g.sample.usable(false) {
++		g.tr.fail = 1
+ 		return false
+ 	}
+ 	prior, ok := g.prev.point(g.Rate)
+ 	if !ok || g.sample.loss() <= p+prior.uncertainty {
++		g.tr.fail = 2
+ 		return false
+ 	}
+ 	x, ok := g.sample.point(g.Rate - g.startupAdded)
++	if trServer {
++		trWrite(11, trT(now), int64(g.ID), trB(ok), int64(prior.wire), int64(x.wire),
++			int64(prior.good), int64(x.good), int64(x.uncertainty*1e9), int64(g.sample.loss()*1e9),
++			int64((p+g.prev.lossResolution()+g.sample.lossResolution())*1e9))
++	}
+ 	if !ok || x.wire <= prior.wire*(1+x.uncertainty) ||
+ 		g.sample.loss() <= p+g.prev.lossResolution()+g.sample.lossResolution() {
++		g.tr.fail = 3
++		if !ok {
++			g.tr.fail = 31
++		} else if x.wire <= prior.wire*(1+x.uncertainty) {
++			g.tr.fail = 32
++			if g.sample.loss() <= p+g.prev.lossResolution()+g.sample.lossResolution() {
++				g.tr.fail = 34
++			}
++		} else {
++			g.tr.fail = 33
++		}
+ 		return false
+ 	}
+ 	// 只在新增的线上字节中，缺失的份额多于交付的份额时结束启动。
+@@ -727,16 +747,19 @@
+ 	delivered := x.good - prior.good
+ 	missing := (x.wire - prior.wire) - delivered
+ 	if delivered > missing {
++		g.tr.fail = 4
+ 		return false
+ 	}
+ 	measured := max(prior.good, x.good)
+ 	estimate := measured / (1 - p)
+ 	if estimate >= g.Rate {
++		g.tr.fail = 5
+ 		return false
+ 	}
+ 	g.Rate = max(float64(minGroupRateBytes), g.TargetFloor, estimate)
+ 	g.LastDeliveredBps = x.good
+ 	g.deliveryAt = g.sample.lastACK
++	g.tr.branch = 2
+ 	g.drain(now, measured, x.uncertainty)
+ 	return true
+ }
+@@ -814,6 +837,7 @@
+ 				ceiling = min(ceiling, g.recoverRate)
+ 			}
+ 			add := min(max(0., ceiling-g.Rate), credit-g.startupAdded)
++			g.tr.branch = 3
+ 			g.Rate += add
+ 			g.startupAdded += add
+ 		}
+@@ -835,8 +859,11 @@
+ 			if !appLimited && !g.sample.interrupted && g.sample.lastACK.Sub(g.sample.firstACK) >= maxAckDelay {
+ 				covered = g.sample.lastSent
+ 			}
++			g.tr.branch = 4
+ 			g.control(g.sample, queue, minRTT.Seconds(), appLimited)
+ 		} else {
++			g.tr.branch = 5
++			g.tr.queue = queue
+ 			g.cancelStartupCredit()
+ 		}
+ 		g.startupAdded = 0
+@@ -886,6 +913,11 @@
+ 
+ func (g *GroupCC) control(a ackSample, queue, baseRTT float64, appLimited bool) {
+ 	x, ok := a.point(g.Rate - g.startupAdded)
++	g.tr.queue = queue
++	g.tr.base = baseRTT
++	g.tr.good = x.good
++	g.tr.wire = x.wire
++	g.tr.budget = x.budget
+ 	if !ok || a.elapsed <= 0 {
+ 		g.cancelStartupCredit()
+ 		return
+@@ -896,6 +928,7 @@
+ 	// 但两轮内均有持续排队时，仍须撤回探测。
+ 	underfed := x.wire*(1+maxProbeFraction) < x.budget
+ 	if underfed || appLimited {
++		g.tr.branch = 6
+ 		g.cancelStartupCredit()
+ 		// 应用已断供且发送量明显不足时，测到的是供数速率。
+ 		// 即使存在背景排队，也不能用它覆盖链路的容量估计。
+@@ -904,6 +937,7 @@
+ 			return
+ 		}
+ 		if min(queue, g.previousQueue) > maxAckDelay.Seconds() {
++			g.tr.branch = 7
+ 			g.State = CCDrain
+ 			g.Rate = max(float64(minGroupRateBytes), g.TargetFloor, min(g.Rate, x.wire))
+ 		}
+@@ -950,29 +984,42 @@
+ 	// 不依赖地址、包数或业务长度。探测使用真实业务数据，
+ 	// 一轮增量不超过同一批已交付的一个带宽时延积。
+ 	limit := min(g.probeCeiling(), x.good*(1+maxProbeFraction))
++	g.tr.rising = rising
++	g.tr.standing = standing
++	g.tr.best = best
++	g.tr.branch = 8
+ 	switch {
+ 	case standing && best:
++		g.tr.branch = 10
+ 		// 排队仍未消退时可以记录新峰值，但不继续扩大发送预算。
+ 		g.Rate = min(before-g.startupAdded, x.wire)
+ 	case standing:
++		g.tr.branch = 11
+ 		g.State = CCDrain
+ 		g.gain = e
+ 		g.Rate = min(before, g.CruiseRate, x.wire)
+ 		if rising && baseRTT > 0 {
+-			g.Rate *= baseRTT / (baseRTT + queue)
++			g.tr.unclipped = g.Rate
++			if !(trOmit && g.tr.startup) {
++				g.Rate *= baseRTT / (baseRTT + queue)
++			}
+ 		}
+ 	case (stalled || worse || rising) && excess && !best:
++		g.tr.branch = 12
+ 		// 只撤回无效增量，不能因相对历史峰值超额而追加探测。
+ 		g.State = CCDrain
+ 		g.gain = max(e, g.gain/2)
+ 		g.Rate = min(before, g.CruiseRate*(1+e), x.good*(1+e)/(1-g.BaseRandomLoss))
+ 	case rising || (g.State == CCDrain && x.budget > before*(1+uncertainty)):
++		g.tr.branch = 13
+ 		// 退速前的高负载反馈不允许用来撤销刚执行的退速。
+ 	case g.recoverRate > before && !excess && limit > before:
++		g.tr.branch = 14
+ 		g.State = CCProbeBW
+ 		g.Rate = min(g.recoverRate, limit)
+ 		g.flatRounds = 0
+ 	case g.State != CCStartup && proportional && best && !excess:
++		g.tr.branch = 15
+ 		// 把新增负载中得到确认的部分作为下一轮可探索的比例。
+ 		// 先扣除采样分辨率，只有在净交付可重复增长时才重新加速。
+ 		marginal := (x.good - prev.good*(1+e)) / (x.wire - prev.wire)
+@@ -980,6 +1027,7 @@
+ 		g.Rate = min(limit, max(before, x.wire*(1+g.gain)))
+ 		g.State = CCProbeBW
+ 	case best && growing:
++		g.tr.branch = 16
+ 		// 以交付的增长率限制下一次探测。丢失增多时不外推旧的增益。
+ 		if !had || g.State == CCStartup && !worse && x.wire > prev.wire*(1+e) {
+ 			g.gain = maxProbeFraction
+@@ -988,10 +1036,12 @@
+ 		}
+ 		g.Rate = min(limit, max(before, x.wire*(1+g.gain)))
+ 	case excess && !growing && x.wire > g.CruiseRate*(1+uncertainty):
++		g.tr.branch = 17
+ 		g.State = CCProbeBW
+ 		g.gain = max(e, g.gain/2)
+ 		g.Rate = min(before, g.CruiseRate*(1+g.gain))
+ 	case g.flatRounds >= 2 || (!excess && g.Rate < g.CruiseRate):
++		g.tr.branch = 18
+ 		// 未形成明显斜率时，刚好跨过两轮测量分辨率再比较交付。
+ 		g.State = CCProbeBW
+ 		g.gain = min(maxProbeFraction, uncertainty)
+diff --git a/internal/rill/ni_controls.go b/internal/rill/ni_controls.go
+new file mode 100644
+--- /dev/null
++++ b/internal/rill/ni_controls.go
+@@ -0,0 +1,108 @@
++// Additional controls for a single download. One client session per test process.
++package rill
++
++import (
++	"os"
++	"sync/atomic"
++	"time"
++)
++
++// The receiver is the only scheduler under test. Never read a profile or a
++// configured netem loss probability. The controls are chosen before startup.
++var ctl struct {
++	label                                                           string
++	pin, slack, loss, hold                                          bool
++	early, bypass, late, open, aged, held, choices, pinned, stopped atomic.Uint64
++}
++
++func ctlInit(server bool) {
++	if server {
++		return
++	}
++	ctl.label = os.Getenv("LAB_POLICY")
++	switch ctl.label {
++	case "auto":
++	case "pin":
++		ctl.pin = true
++	case "slack":
++		ctl.slack = true
++	case "loss":
++		ctl.loss = true
++	case "hold":
++		ctl.hold = true
++	case "joint":
++		ctl.slack, ctl.loss, ctl.hold = true, true, true
++	default:
++		panic("unknown policy")
++	}
++}
++
++func ctlStats(x niRow) {
++	x["gate_skip"] = ctl.early.Load()
++	x["gate_pass"] = ctl.bypass.Load()
++	x["gate_block"] = ctl.late.Load()
++	x["gate_loss"] = ctl.open.Load()
++	x["gate_age"] = ctl.aged.Load()
++	x["gate_hold"] = ctl.held.Load()
++	x["gate_pick"] = ctl.choices.Load()
++	x["gate_pin"] = ctl.pinned.Load()
++	x["gate_none"] = ctl.stopped.Load()
++}
++
++// r.mu is held. An ACK snapshot may still be included in another record.
++// Short-lived reorderings do not on their own arm a standalone transmission.
++func (r *arqReceiver) ctlDeadline(now, normal time.Time) time.Time {
++	if !ctl.loss || normal.IsZero() {
++		return normal
++	}
++	if r.ctlLoss.Load() {
++		if !now.Before(normal) {
++			ctl.open.Add(1)
++		}
++		return normal
++	}
++	if !r.ctlSince.IsZero() {
++		at := r.ctlSince.Add(maxAckDelay)
++		if !now.Before(at) {
++			if !now.Before(normal) {
++				ctl.aged.Add(1)
++			}
++			return normal
++		}
++		if !now.Before(normal) {
++			ctl.late.Add(1)
++		}
++		if at.After(normal) {
++			return at
++		}
++		return normal
++	}
++	if !now.Before(normal) {
++		ctl.late.Add(1)
++	}
++	return time.Time{}
++}
++
++// Called with stateMu held by the transmit loop. A fixed return means
++// standalone ACKs only. The actual A lane still uses the original ranking.
++func (s *Session) ctlPick(now time.Time) *laneState {
++	if s.server {
++		return s.fabric.PickLowestLatencyLane(s.lanes, now, 0, true)
++	}
++	ctl.choices.Add(1)
++	lane, original := s.fabric.ctlRank(s.lanes, now, 0, false, s.ctlLast, ctl.pin, ctl.hold)
++	if lane == nil {
++		ctl.stopped.Add(1)
++		return nil
++	}
++	if ctl.pin {
++		if lane.isV6 {
++			panic("return path")
++		}
++		ctl.pinned.Add(1)
++	}
++	if ctl.hold && original != lane {
++		ctl.held.Add(1)
++	}
++	return lane
++}
+diff --git a/internal/rill/ni_endpoint.go b/internal/rill/ni_endpoint.go
+new file mode 100644
+--- /dev/null
++++ b/internal/rill/ni_endpoint.go
+@@ -0,0 +1,501 @@
++// This file is compiled only in the temporary research build. One process hosts
++// one endpoint of one trial. Control messages travel on stdin/stdout, never in-band.
++package rill
++
++import (
++	"bufio"
++	"bytes"
++	"context"
++	"crypto/ed25519"
++	crand "crypto/rand"
++	"crypto/sha256"
++	"encoding/binary"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"log"
++	"math/rand/v2"
++	"net"
++	"os"
++	"runtime"
++	"sync/atomic"
++	"syscall"
++	"time"
++
++	"github.com/metacubex/quic-go"
++)
++
++var niMode string
++var niFormSym, niFormPath, niFormSymBytes, niFormPathBytes, niLaneFire, niSessionFire atomic.Uint64
++var niSource, niReport, niRetired, niBits, niCancel, niRxDup, niRetry, niCross atomic.Uint64
++var niFrameID, niSame, niOther, niGt1, niGt10, niGt40, niEarlier atomic.Uint64
++
++type niEvent struct {
++	seq uint64
++	at  time.Time
++}
++type niReceipt struct {
++	id    uint32
++	event niEvent
++}
++
++// 在发送端原有锁内跟踪正反馈。仅记录首次注销和第一次匹配的路径确认。
++func (s *arqSender) niRetireLocked(id uint32, event niEvent) {
++	k := id & (arqWindow - 1)
++	if sl := &s.ring[k]; sl.id == id && sl.buf != nil {
++		s.niSeen[k] = niReceipt{id, event}
++	}
++	s.ackLocked(id)
++}
++func (s *arqSender) niMatchLocked(id uint32, event niEvent) {
++	m := &s.niSeen[id&(arqWindow-1)]
++	if m.id != id || m.event.seq == 0 {
++		return
++	}
++	if m.event.seq == event.seq {
++		niSame.Add(1)
++	} else {
++		niOther.Add(1)
++		d := event.at.Sub(m.event.at)
++		if d < 0 {
++			niEarlier.Add(1)
++		}
++		if d > time.Millisecond {
++			niGt1.Add(1)
++		}
++		if d > 10*time.Millisecond {
++			niGt10.Add(1)
++		}
++		if d > 40*time.Millisecond {
++			niGt40.Add(1)
++		}
++	}
++	*m = niReceipt{}
++}
++
++var niData []byte
++
++const niTarget = "object.invalid:443"
++const niSNI = "study.invalid"
++const niSize = 16 << 20
++
++type niRequest struct {
++	Op, Mode, Addr, Alt string
++	Peer                []byte
++	Server              bool
++	Lanes, N, Count     int
++	Up                  bool
++	Initial, Max        float64
++}
++
++type niRow map[string]any
++
++func niEmit(row niRow) {
++	if json.NewEncoder(os.Stdout).Encode(row) != nil {
++		os.Exit(2)
++	}
++}
++
++func niCPU() int64 {
++	var v syscall.Rusage
++	if syscall.Getrusage(syscall.RUSAGE_SELF, &v) != nil {
++		panic("getrusage")
++	}
++	return v.Utime.Nano()/1000 + v.Stime.Nano()/1000
++}
++
++// A single request names a length and direction. The server can never dial
++// a requested destination. Upload completion includes receipt of its digest.
++func niOrigin(c io.ReadWriteCloser) {
++	defer c.Close()
++	var req [5]byte
++	if _, err := io.ReadFull(c, req[:]); err != nil {
++		return
++	}
++	n := int(binary.BigEndian.Uint32(req[1:]))
++	if n < 1 || n > niSize {
++		return
++	}
++	if req[0] == 0 {
++		_, _ = io.CopyN(c, bytes.NewReader(niData[:n]), int64(n))
++	} else if req[0] == 1 {
++		h := sha256.New()
++		if _, err := io.CopyN(h, c, int64(n)); err == nil {
++			_, _ = c.Write(h.Sum(nil))
++		}
++	}
++}
++
++func niFixture(_ context.Context, target string) (net.Conn, error) {
++	if target != niTarget {
++		return nil, errors.New("unexpected target")
++	}
++	app, peer := net.Pipe()
++	go niOrigin(peer)
++	return app, nil
++}
++
++type niEndpoint struct {
++	srv     *Server
++	cli     *Client
++	q       *quic.Conn
++	tcp     *net.TCPConn
++	sockets []*net.UDPConn
++	cfg     niRequest
++}
++
++func niBaseline(addr string) bool {
++	host, _, err := net.SplitHostPort(addr)
++	ip := net.ParseIP(host)
++	return err == nil && (ip.IsLoopback() || ip.IsPrivate())
++}
++
++func (e *niEndpoint) init(id *Identity) error {
++	c := e.cfg
++	opt := SessionOptions{Lanes: c.Lanes, InitialMbps: c.Initial, MaxMbps: c.Max,
++		Cover: CoverStdQUIC, DisableRacing: true, HasAlternate: c.Alt != "", FastOpen: true,
++		Stealth: StealthStandard, MimicServerName: niSNI, QuicCC: "rill"}
++	opt.normalize()
++	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
++	defer cancel()
++
++	// Unencapsulated references are restricted to the private laboratory.
++	if niMode == "tcp" || niMode == "mptcp" || niMode == "quic" {
++		if !niBaseline(c.Addr) {
++			return errors.New("private test address required")
++		}
++		if niMode == "quic" {
++			if c.Server {
++				tc, err := buildQUICServerTLSConfig(id, niSNI)
++				if err != nil {
++					return err
++				}
++				ln, err := quic.ListenAddr(c.Addr, tc, defaultStdQUICConfig())
++				if err != nil {
++					return err
++				}
++				go func() {
++					qc, err := ln.Accept(context.Background())
++					if err != nil {
++						return
++					}
++					for {
++						st, err := qc.AcceptStream(context.Background())
++						if err != nil {
++							return
++						}
++						go niOrigin(st)
++					}
++				}()
++			} else {
++				qc, err := quic.DialAddr(ctx, c.Addr, buildQUICClientTLSConfig(id, niSNI), defaultStdQUICConfig())
++				if err != nil {
++					return err
++				}
++				e.q = qc
++			}
++			return nil
++		}
++		if c.Server {
++			cfg := net.ListenConfig{}
++			cfg.SetMultipathTCP(niMode == "mptcp")
++			addr := c.Addr
++			if niMode == "mptcp" {
++				// lab.py checks the parent namespace before dropping privilege.
++				ns, err := os.Readlink("/proc/self/ns/net")
++				if err != nil || os.Getenv("LAB_SERVER_NS") != ns || addr != "10.91.1.1:19404" {
++					return errors.New("private namespace required")
++				}
++				devs, err := net.Interfaces()
++				if err != nil || len(devs) != 3 {
++					return errors.New("lab interfaces missing")
++				}
++				for _, dev := range devs {
++					if dev.Name != "lo" && dev.Name != "ns0" && dev.Name != "ns1" {
++						return errors.New("unexpected device")
++					}
++				}
++				_, port, _ := net.SplitHostPort(addr)
++				addr = "0.0.0.0:" + port
++			}
++			ln, err := cfg.Listen(ctx, "tcp4", addr)
++			if err != nil {
++				return err
++			}
++			go func() {
++				defer ln.Close()
++				app, err := ln.Accept()
++				if err == nil {
++					niOrigin(app)
++				}
++			}()
++		} else {
++			dial := net.Dialer{}
++			dial.SetMultipathTCP(niMode == "mptcp")
++			a, err := dial.DialContext(ctx, "tcp4", c.Addr)
++			if err != nil {
++				return err
++			}
++			e.tcp = a.(*net.TCPConn)
++			mp, err := e.tcp.MultipathTCP()
++			if err != nil || mp != (niMode == "mptcp") {
++				return errors.New("unexpected TCP type")
++			}
++		}
++		return nil
++	}
++	if c.Server {
++		e.srv = &Server{Identity: id, Options: opt, DialFunc: niFixture}
++		for _, addr := range []string{c.Addr, c.Alt} {
++			if addr == "" {
++				continue
++			}
++			nw := "udp4"
++			if addr[0] == '[' {
++				nw = "udp6"
++			}
++			a, err := net.ResolveUDPAddr(nw, addr)
++			if err != nil {
++				return err
++			}
++			u, err := net.ListenUDP(nw, a)
++			if err != nil {
++				return err
++			}
++			e.sockets = append(e.sockets, u)
++		}
++		ready := make(chan error, 1)
++		go func() { ready <- e.srv.Serve(e.sockets...) }()
++		select {
++		case err := <-ready:
++			if err != nil {
++				return err
++			}
++			return errors.New("listener exited")
++		case <-time.After(35 * time.Millisecond):
++		}
++		return nil
++	}
++	cli := &Client{Identity: id, Options: opt, Server: c.Addr, Alternate: c.Alt, TCPMode: "off"}
++	cli.ctx, cli.cancel = context.WithCancel(context.Background())
++	cli.dialer.Timeout = 6 * time.Second
++	e.cli = cli
++	if _, err := cli.getSession(); err != nil {
++		return err
++	}
++	until := time.Now().Add(4 * time.Second)
++	for time.Now().Before(until) {
++		if cli.Snapshot().ActiveLanes >= c.Lanes {
++			break
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	return nil
++}
++
++func (e *niEndpoint) measure(c niRequest) niRow {
++	if c.N < 1 || c.N > niSize || c.Count < 1 || c.Count > 8 {
++		return niRow{"error": "workload"}
++	}
++	expected := sha256.Sum256(niData[:c.N])
++	var req [5]byte
++	if c.Up {
++		req[0] = 1
++	}
++	binary.BigEndian.PutUint32(req[1:], uint32(c.N))
++	type result struct {
++		good     bool
++		n, first int64
++	}
++	results := make(chan result, c.Count)
++	start := time.Now()
++	trWrite(0, trT(start))
++	for i := 0; i < c.Count; i++ {
++		go func() {
++			r := result{}
++			defer func() { results <- r }()
++			var st io.ReadWriteCloser
++			var err error
++			if e.tcp != nil {
++				st = e.tcp
++			} else if e.q != nil {
++				st, err = e.q.OpenStream()
++			} else {
++				st, err = e.cli.session.OpenStream(niTarget, req[:])
++			}
++			if err != nil {
++				return
++			}
++			defer st.Close()
++			if e.q != nil || e.tcp != nil {
++				if n, err := st.Write(req[:]); err != nil || n != len(req) {
++					return
++				}
++			}
++			if c.Up {
++				r.n, err = io.CopyN(st, bytes.NewReader(niData[:c.N]), int64(c.N))
++				if err != nil {
++					return
++				}
++				var ack [32]byte
++				_, err = io.ReadFull(st, ack[:])
++				r.good = err == nil && ack == expected
++			} else {
++				h := sha256.New()
++				var first [1]byte
++				if _, err = io.ReadFull(st, first[:]); err != nil {
++					return
++				}
++				r.first = time.Since(start).Microseconds()
++				h.Write(first[:])
++				r.n, err = io.CopyN(h, st, int64(c.N-1))
++				r.n++
++				r.good = err == nil && bytes.Equal(h.Sum(nil), expected[:])
++			}
++		}()
++	}
++	ok := true
++	var delivered, ttfb int64
++	for i := 0; i < c.Count; i++ {
++		r := <-results
++		ok = ok && r.good
++		delivered += r.n
++		if r.first > ttfb {
++			ttfb = r.first
++		}
++	}
++	return niRow{"ok": ok, "bytes": delivered, "elapsed_us": time.Since(start).Microseconds(), "first_us": ttfb}
++}
++
++func (e *niEndpoint) stats() niRow {
++	res := niRow{"cpu_us": niCPU(), "gomaxprocs": runtime.GOMAXPROCS(0)}
++	var s *Session
++	if e.cli != nil {
++		s = e.cli.session
++	}
++	if e.srv != nil {
++		e.srv.sessions.Range(func(_, v any) bool { s = v.(*Session); return false })
++	}
++	if s == nil {
++		return res
++	}
++	t := &s.Stats
++	res["tx"] = t.WireTxBytes.Load()
++	res["retx"] = t.Retransmits.Load()
++	res["race"] = t.RacedPackets.Load()
++	res["lost"] = t.PktsLost.Load()
++	res["acked"] = t.PktsAcked.Load()
++	res["rotations"] = t.LaneRotations.Load()
++	res["sources"] = niSource.Load()
++	res["reports"] = niReport.Load()
++	res["lane_due"] = niLaneFire.Load()
++	res["session_due"] = niSessionFire.Load()
++	res["formed_syms"] = niFormSym.Load()
++	res["formed_paths"] = niFormPath.Load()
++	res["formed_sym_bytes"] = niFormSymBytes.Load()
++	res["formed_path_bytes"] = niFormPathBytes.Load()
++	res["retired"] = niRetired.Load()
++	res["bits"] = niBits.Load()
++	res["cancel"] = niCancel.Load()
++	res["same"] = niSame.Load()
++	res["other"] = niOther.Load()
++	res["gt1"] = niGt1.Load()
++	res["gt10"] = niGt10.Load()
++	res["gt40"] = niGt40.Load()
++	res["earlier"] = niEarlier.Load()
++	res["dup"] = niRxDup.Load()
++	res["retry"] = niRetry.Load()
++	res["cross"] = niCross.Load()
++	res["peak_oo"] = t.PeakOOBytes.Load()
++	ctlStats(res)
++	res["unsent"] = t.UDPUnsent.Load()
++	v4, v6, nf := 0, 0, 0
++	var tx4, tx6 uint64
++	s.stateMu.Lock()
++	for _, l := range s.lanes {
++		if l.phase != laneActive {
++			continue
++		}
++		if l.fastQUIC != nil {
++			nf++
++		}
++		if l.isV6 {
++			v6++
++			tx6 += l.txBytes.Load()
++		} else {
++			v4++
++			tx4 += l.txBytes.Load()
++		}
++	}
++	s.stateMu.Unlock()
++	res["v4"], res["v6"], res["fast"] = v4, v6, nf
++	res["tx4"], res["tx6"] = tx4, tx6
++	return res
++}
++
++func StudyEndpoint() {
++	log.SetOutput(io.Discard)
++	if len(os.Args) != 2 || os.Args[1] != "study" {
++		return
++	}
++	// All keys exist only for the lifetime of one process. Only the public
++	// halves are exchanged out of band through the experiment orchestrator.
++	pub, priv, err := ed25519.GenerateKey(crand.Reader)
++	if err != nil {
++		panic("random source")
++	}
++	niData = make([]byte, niSize)
++	source := rand.NewChaCha8(sha256.Sum256([]byte("rill-ni-object-v1")))
++	_, _ = io.ReadFull(source, niData)
++	niEmit(niRow{"hello": pub})
++	sc := bufio.NewScanner(os.Stdin)
++	var e niEndpoint
++	for sc.Scan() {
++		var c niRequest
++		if err := json.Unmarshal(sc.Bytes(), &c); err != nil {
++			break
++		}
++		switch c.Op {
++		case "start":
++			if niMode != "" || len(c.Peer) != 32 || c.Lanes < 1 || c.Lanes > 8 {
++				return
++			}
++			niMode = c.Mode
++			trInit(c.Server)
++			e.cfg = c
++			id, err := NewIdentityFromKeys(c.Server, priv, c.Peer, "")
++			if err == nil {
++				err = e.init(id)
++			}
++			if err != nil {
++				niEmit(niRow{"error": fmt.Sprintf("start:%T", err)})
++				return
++			}
++			niEmit(e.stats())
++		case "trace":
++			niEmit(trDump())
++		case "stats":
++			niEmit(e.stats())
++		case "run":
++			niEmit(e.measure(c))
++		case "stop":
++			if e.cli != nil {
++				e.cli.Close()
++			}
++			if e.srv != nil {
++				e.srv.Close()
++			}
++			for _, s := range e.sockets {
++				s.Close()
++			}
++			if e.q != nil {
++				_ = e.q.CloseWithError(0, "")
++			}
++			niEmit(niRow{"stopped": true})
++			return
++		default:
++			return
++		}
++	}
++}
+diff --git a/internal/rill/ni_trace.go b/internal/rill/ni_trace.go
+new file mode 100644
+--- /dev/null
++++ b/internal/rill/ni_trace.go
+@@ -0,0 +1,129 @@
++// Monotonic event clock for one endpoint of a single lab transfer (Linux).
++package rill
++
++import (
++	"golang.org/x/sys/unix"
++	"os"
++	"sync/atomic"
++	"time"
++)
++
++// One producer owns each slot. Only complete rows are exported, after settlement.
++type traceSlot struct {
++	n atomic.Uint32
++	v [32]int64
++}
++
++var trBuffer [32768]traceSlot
++var trNext atomic.Uint32
++var trOrigin time.Time
++var trBase, trError int64
++var trServer, trOmit bool
++
++func trMono() int64 {
++	var ts unix.Timespec
++	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) != nil {
++		panic("CLOCK_MONOTONIC")
++	}
++	return ts.Nano()
++}
++
++func trCalibrate() (time.Time, int64, int64) {
++	var origin time.Time
++	var base, span int64
++	for i := 0; i < 64; i++ {
++		a := trMono()
++		t := time.Now()
++		b := trMono()
++		if i == 0 || b-a < span {
++			origin = t
++			base = a + (b-a)/2
++			span = b - a
++		}
++	}
++	return origin, base, span
++}
++func trInit(server bool) {
++	trServer = server
++	ctlInit(server)
++	trOmit = server && os.Getenv("LAB_OMIT_STARTUP_FACTOR") == "1"
++	for i := range trBuffer {
++		trBuffer[i].n.Store(0)
++	}
++	trOrigin, trBase, trError = trCalibrate()
++}
++func trT(t time.Time) int64 {
++	if t.IsZero() {
++		return 0
++	}
++	return trBase + t.Sub(trOrigin).Nanoseconds()
++}
++func trB(b bool) int64 {
++	if b {
++		return 1
++	}
++	return 0
++}
++func trWrite(v ...int64) {
++	if v[0] == 6 || v[0] == 7 || v[0] == 8 {
++		return
++	}
++	i := trNext.Add(1) - 1
++	if i >= uint32(len(trBuffer)) {
++		return
++	}
++	p := &trBuffer[i]
++	if len(v) > len(p.v) {
++		panic("event too wide")
++	}
++	copy(p.v[:], v)
++	p.n.Store(uint32(len(v)))
++}
++func trDump() niRow {
++	end, b, w := trCalibrate()
++	n := trNext.Load()
++	events := make([][]int64, 0, n)
++	for i := uint32(0); i < n && i < uint32(len(trBuffer)); i++ {
++		p := &trBuffer[i]
++		if l := p.n.Load(); l > 0 {
++			events = append(events, p.v[:l])
++		}
++	}
++	return niRow{"events": events, "count": n, "span_ns": trError, "end_span_ns": w,
++		"drift_ns": trT(end) - b, "server": trServer, "omit": trOmit, "policy": ctl.label}
++}
++
++type trCC struct {
++	branch                          int64
++	queue, base, wire, good, budget float64
++	rising, standing, best, startup bool
++	fail                            int64
++	unclipped                       float64
++}
++
++func (g *GroupCC) trTick(now time.Time, paths []*PathCC, limited bool) {
++	if !trServer {
++		g.Tick(now, paths, limited)
++		return
++	}
++	before, state, round, a := g.Rate, g.State, g.epoch.round, g.sample
++	prev, credit := g.previousQueue, g.startupAdded
++	g.tr = trCC{queue: -1, startup: state == CCStartup}
++	g.Tick(now, paths, limited)
++	var cap, flight int64
++	for _, p := range paths {
++		cap += int64(p.InflightCap)
++		flight += int64(p.Inflight)
++	}
++	d := g.tr
++	if g.tr.fail != 0 || g.tr.unclipped > 0 {
++		trWrite(10, trT(now), int64(g.ID), g.tr.fail, int64(g.tr.unclipped), int64(a.packets), int64(a.sameSubmit))
++	}
++	trWrite(5, trT(now), int64(g.ID), int64(state), int64(g.State), int64(before), int64(g.Rate),
++		int64(credit), int64(g.startupAdded), int64(g.horizon), int64(round), int64(g.epoch.round),
++		int64(a.delivered), int64(a.dropped), a.lastSent.Sub(a.firstSent).Nanoseconds(),
++		a.lastACK.Sub(a.firstACK).Nanoseconds(), trB(a.interrupted), trB(limited),
++		int64(prev*1e9), int64(d.queue*1e9), int64(d.base*1e9), int64(d.wire), int64(d.good),
++		int64(d.budget), d.branch, trB(d.rising), trB(d.standing), trB(d.best), cap, flight,
++		int64(g.CruiseRate), trMono())
++}
+diff --git a/internal/rill/path_fabric.go b/internal/rill/path_fabric.go
+--- a/internal/rill/path_fabric.go
++++ b/internal/rill/path_fabric.go
+@@ -129,8 +129,18 @@
+ 	if n == 0 {
+ 		return
+ 	}
+-	g.Tick(now, membersBuf[:n], appLimited)
++	g.trTick(now, membersBuf[:n], appLimited)
+ 	f.limitUDP(lanes)
++	if trServer {
++		for _, x := range lanes {
++			c := x.cc
++			if x.phase == laneActive && c != nil && c.GroupID == g.ID {
++				trWrite(12, trT(now), int64(g.ID), int64(x.id), trB(x.isV6), c.InflightCap, c.Inflight,
++					int64(c.EffectivePacingRate()), int64(c.SRTT), int64(c.MinRTT), int64(c.EffectiveQueueDelay()),
++					int64(c.FastLoss*1e9), int64(c.LossRate*1e9), int64(c.State), trMono())
++			}
++		}
++	}
+ }
+ 
+ // 双栈的独立估计可能同时到达用户上限。只对活跃 UDP 路径按比例
+@@ -858,6 +868,13 @@
+ // PickLowestLatencyLane returns the single best healthy lane for urgent control/ACK/ping traffic
+ // (optionally excluding excludeID).
+ func (f *PathFabric) PickLowestLatencyLane(lanes []*laneState, now time.Time, excludeID uint32, server bool) *laneState {
++	best, _ := f.ctlRank(lanes, now, excludeID, server, 0, false, false)
++	return best
++}
++func (f *PathFabric) ctlRank(lanes []*laneState, now time.Time, excludeID uint32, server bool, last uint32, pin, hold bool) (*laneState, *laneState) {
++	var prior *laneState
++	var priorScore float64
++
+ 	var refRTT time.Duration
+ 	for _, l := range lanes {
+ 		if l.phase == laneActive && l.cc != nil && l.cc.SRTT > refRTT {
+@@ -872,7 +889,7 @@
+ 	var best *laneState
+ 	bestScore := math.MaxFloat64
+ 	for _, l := range lanes {
+-		if l.phase != laneActive || l.cc == nil || l.id == excludeID {
++		if l.phase != laneActive || l.cc == nil || l.id == excludeID || (pin && l.isV6) {
+ 			continue
+ 		}
+ 		if server && l.railSend == nil && !l.remoteAddr.IsValid() {
+@@ -895,10 +912,20 @@
+ 		if l.railCanSend != nil && !l.railCanSend() {
+ 			score += 2.5
+ 		}
++		if hold && l.id == last {
++			prior = l
++			priorScore = score
++		}
+ 		if score < bestScore {
+ 			bestScore = score
+ 			best = l
+ 		}
+ 	}
+-	return best
+-}
++
++	if hold && prior != nil && best != nil && prior != best &&
++		prior.cc.SRTT > 0 && best.cc.SRTT > 0 &&
++		(prior.cc.SRTT-best.cc.SRTT).Abs() <= 2*time.Millisecond && priorScore <= bestScore+.002 {
++		return prior, best
++	}
++	return best, best
++}
+diff --git a/internal/rill/session.go b/internal/rill/session.go
+--- a/internal/rill/session.go
++++ b/internal/rill/session.go
+@@ -326,6 +326,8 @@
+ 	l.rxPrevFirst, l.rxFirstNew = l.rxFirstNew, 0
+ 	l.rxAckDirty = false
+ 	l.rxAckDirtyFlag.Store(false)
++	trWrite(2, trT(now), int64(l.id), int64(largest),
++		int64(l.rxUnackedPkts), trT(l.rxAckDeadline.Add(-maxAckDelay)))
+ 	l.rxUnackedPkts = 0
+ 	return largest, cumAck, delayUS, rxMonoUS, bitmap, count, true
+ }
+@@ -396,7 +398,7 @@
+ 
+ // Session is a Rill/4 persistent multi-rail encrypted tunnel engine.
+ type Session struct {
+-	ackIdleWake atomic.Int64 // 空闲发送循环已安排的最早唤醒，相对 epoch 的单调时间。
++	ackIdleWake      atomic.Int64 // 空闲发送循环已安排的最早唤醒，相对 epoch 的单调时间。
+ 	ctx              context.Context
+ 	cancel           context.CancelFunc
+ 	epoch            time.Time
+@@ -464,8 +466,10 @@
+ 	txWakeCh chan struct{}
+ 
+ 	// Selective repeat ARQ.
+-	arqTx *arqSender
+-	arqRx arqReceiver
++	arqTx                *arqSender
++	arqRx                arqReceiver
++	ctlLast              uint32
++	ctlSession, ctlLossy bool
+ 
+ 	// Lock-free hot-path metrics & backpressure hints.
+ 	activeOutStreams atomic.Int32
+@@ -1469,8 +1473,10 @@
+ 	}
+ 
+ 	ackEliciting := false
++	niEv := niEvent{niFrameID.Add(1), now}
+ 	hadGap := s.arqRx.HasGap()
+ 	var acks *ackFrames
++	var deferred []Frame
+ 	_ = ParseFrames(plain, func(f Frame) error {
+ 		if f.Type == FramePathAck {
+ 			if acks == nil {
+@@ -1479,14 +1485,25 @@
+ 			acks.add(f)
+ 			return nil
+ 		}
+-		if s.dispatchFrame(l, f, now) {
++		if f.Type == FrameSymAck {
++			trWrite(14, trT(now), int64(l.id), int64(pktNum), trB(l.isV6))
++		}
++		if niMode == "post" && f.Type == FrameSymAck {
++			deferred = append(deferred, f)
++			return nil
++		}
++		if s.dispatchFrame(l, f, now, niEv) {
+ 			ackEliciting = true
+ 		}
+ 		return nil
+ 	})
+ 	if acks != nil {
+-		s.processPathAcks(acks.frames, now)
++		trWrite(4, trT(now), int64(l.id), int64(pktNum), int64(len(acks.frames)), trB(l.isV6))
++		s.processPathAcks(acks.frames, now, niEv)
+ 		acks.release()
++	}
++	for _, f := range deferred {
++		s.dispatchFrame(l, f, now, niEv)
+ 	}
+ 	if ackEliciting {
+ 		l.rxMu.Lock()
+@@ -1514,10 +1531,10 @@
+ 	}
+ }
+ 
+-func (s *Session) dispatchFrame(l *laneState, f Frame, now time.Time) bool {
++func (s *Session) dispatchFrame(l *laneState, f Frame, now time.Time, niEv niEvent) bool {
+ 	switch f.Type {
+ 	case FrameSymAck:
+-		if s.arqTx.ApplySymAck(f.CumSym, f.SymBitmap) {
++		if s.arqTx.ApplySymAck(f.CumSym, f.SymBitmap, niEv) {
+ 			s.wakeTX()
+ 		}
+ 		return false
+@@ -1526,7 +1543,11 @@
+ 		return true
+ 	case FrameSymTail:
+ 		s.lastDataActivity.Store(now.UnixNano())
+-		if len(f.Body) > 0 && s.arqRx.OnSource(f.SymID) {
++		accepted := len(f.Body) > 0 && s.arqRx.OnSource(f.SymID)
++		if !accepted && len(f.Body) > 0 {
++			niRxDup.Add(1)
++		}
++		if accepted {
+ 			_ = ParseFrames(f.Body, func(inner Frame) error {
+ 				s.dispatchInnerFrame(l, inner)
+ 				return nil
+@@ -1709,7 +1730,7 @@
+ 
+ // 同一报文先收齐所有路径的送达，再逐路径判丢、逐组调速。否则排在
+ // 首位的路径可能独自触发过载重置，抹去同一个报文后续路径的送达。
+-func (s *Session) processPathAcks(frames []Frame, now time.Time) {
++func (s *Session) processPathAcks(frames []Frame, now time.Time, niEv niEvent) {
+ 	var ackedArr [256]uint32
+ 	var lostArr [128]LostSymEvent
+ 	var paths [maxActiveLanes * 2]pathFeedback
+@@ -1742,7 +1763,7 @@
+ 	s.stateMu.Unlock()
+ 
+ 	// 路径与会话锁分开持有，迟到 ACK 也能撤销排队中的重传。
+-	wake := (len(ackedSyms) > 0 || len(lostSyms) > 0) && s.arqTx.Feedback(ackedSyms, lostSyms)
++	wake := (len(ackedSyms) > 0 || len(lostSyms) > 0) && s.arqTx.Feedback(ackedSyms, lostSyms, niEv)
+ 	if wake || earlier || resume {
+ 		s.wakeTX()
+ 	}
+@@ -2032,6 +2053,9 @@
+ 		draining := snap.Draining
+ 		lossy := bulkLoss >= 0.04 || fastLoss >= 0.04 || s.arqRx.HasGap()
+ 		s.lossyHint.Store(lossy)
++		if ctl.loss {
++			s.arqRx.ctlLoss.Store(bulkLoss >= .04 || fastLoss >= .04)
++		}
+ 
+ 		if s.txQHasPing.Load() {
+ 			s.sendPendingPings(now)
+@@ -2211,6 +2235,9 @@
+ 			batchCanSeal = lane.phase != laneRetired && (!s.server || lane.railSend != nil || batchRemote.IsValid())
+ 		}
+ 		// 与 ACK 释放额度在同一个临界区交接，避免查完窗口再登记时错过唤醒。
++		if s.server && lane == nil {
++			trWrite(8, trT(now), trT(earliestNext), trB(held), trB(waitCapacity))
++		}
+ 		s.waitCapacity = waitCapacity
+ 		s.stateMu.Unlock()
+ 
+@@ -2366,6 +2393,10 @@
+ 			for i := range batchN {
+ 				c := &batchCommits[i]
+ 				totWire += uint64(c.wireLen)
++				if s.server {
++					trWrite(6, trT(now), int64(lane.id), int64(c.pktNum), int64(c.symID),
++						int64(c.wireLen), int64(c.streamLen), int64(retryID))
++				}
+ 				if c.ackEliciting {
+ 					var ns time.Time
+ 					if groupRate > 0 {
+@@ -2380,12 +2411,12 @@
+ 					tracked += uint64(c.wireLen)
+ 					lane.storeSent(sentSlot{
+ 						meta: SentPktMeta{
+-							PktNum: c.pktNum,
+-							train:  train,
+- service:batchGrp.serviceTime(c.wireLen),
+-							SentAt: now,
+-							Bytes:  c.wireLen,
+-							SymID:  c.symID,
++							PktNum:  c.pktNum,
++							train:   train,
++							service: batchGrp.serviceTime(c.wireLen),
++							SentAt:  now,
++							Bytes:   c.wireLen,
++							SymID:   c.symID,
+ 						},
+ 					})
+ 					if caps.HasTxTime && !ns.IsZero() {
+@@ -2395,7 +2426,7 @@
+ 			}
+ 			lane.reserveWrite(batchBasePN, tracked)
+ 			s.stateMu.Unlock()
+-			n := s.writePreparedBatch(lane, batchPkts[:batchN], totWire, tracked, now, batchGrp)
++			n := s.writePreparedBatch(lane, batchPkts[:batchN], totWire, tracked, now, batchGrp, batchBasePN, 1+trB(retryID != 0))
+ 			if n > 1 {
+ 				s.Stats.BatchedPkts.Add(uint64(n))
+ 			}
+@@ -2452,7 +2483,7 @@
+ 				continue
+ 			}
+ 			if bIdx == 0 {
+-				plain = s.appendPendingAcks(plain, targetPlainLen/3, now, lossy)
++				plain = s.appendPendingAcks(plain, targetPlainLen/3, now, lossy, false)
+ 			}
+ 
+ 			symHdrReserve := s.arqTx.HeaderLen()
+@@ -2748,6 +2779,7 @@
+ 
+ // 同时考虑路径确认和会话缺口。正常顺序包不会单独触发会话确认。
+ func (s *Session) checkAckStatus(now time.Time, lossy bool) (due bool, next time.Time) {
++	s.ctlSession, s.ctlLossy = false, lossy
+ 	s.stateMu.Lock()
+ 	for _, l := range s.lanes {
+ 		if l.phase == laneRetired || !l.rxAckDirtyFlag.Load() {
+@@ -2758,6 +2790,8 @@
+ 			continue
+ 		}
+ 		if !now.Before(at) {
++			niLaneFire.Add(1)
++			trWrite(3, trT(now), 1, trB(lossy), trT(at))
+ 			s.stateMu.Unlock()
+ 			return true, at
+ 		}
+@@ -2766,13 +2800,19 @@
+ 		}
+ 	}
+ 	s.stateMu.Unlock()
++	trNextLane := next
+ 	if at := s.arqRx.symAckDeadline(now); !at.IsZero() && (next.IsZero() || at.Before(next)) {
+ 		next = at
+ 	}
++	if !next.IsZero() && !now.Before(next) {
++		s.ctlSession = true
++		niSessionFire.Add(1)
++		trWrite(3, trT(now), 2, trB(lossy), trT(trNextLane))
++	}
+ 	return !next.IsZero() && !now.Before(next), next
+ }
+ 
+-func (s *Session) appendPendingAcks(dst []byte, budget int, now time.Time, lossy bool) []byte {
++func (s *Session) appendPendingAcks(dst []byte, budget int, now time.Time, lossy, standalone bool) []byte {
+ 	startLen := len(dst)
+ 	if s.dropWin != nil {
+ 		if lo, hi, ok := s.dropWin.PopDirty(); ok && len(dst)-startLen+5 <= budget {
+@@ -2782,15 +2822,42 @@
+ 	// Compact 14B Session SymAck when gaps/recoveries occurred or periodic sync due.
+ 	if len(dst)-startLen+16 <= budget {
+ 		if cum, hi, bm, ok := s.arqRx.SnapshotSymAck(now); ok {
+-			dst = AppendSymAck(dst, cum, hi, bm)
++			mark := len(dst)
++			if niMode != "timer" {
++				dst = AppendSymAck(dst, cum, hi, bm)
++				if niMode == "pad" {
++					clear(dst[mark:])
++				}
++			}
++			trWrite(15, trT(now), int64(len(dst)-mark), trB(standalone))
++			niFormSym.Add(1)
++			niFormSymBytes.Add(uint64(len(dst) - mark))
+ 		}
+ 	}
+ 	// Compact Per-Path FramePathAckClean (12B) or FramePathAck (~24B), zero heap allocs!
+ 	var laneBuf [maxActiveLanes * 2]*laneState
++	dueOnly := niMode == "due" || niMode == "dueignore" || niMode == "duepath"
++	if dueOnly {
++		lossy = s.lossyHint.Load() || s.arqRx.HasGap()
++	}
+ 	nLanes := 0
+ 	s.stateMu.Lock()
+ 	for _, l := range s.lanes {
+ 		if l.phase != laneRetired && l.rxAckDirtyFlag.Load() && nLanes < len(laneBuf) {
++			if dueOnly {
++				at := l.ackDeadline(now, lossy)
++				if at.IsZero() || at.After(now) {
++					continue
++				}
++			}
++			if standalone && s.ctlSession && ctl.slack {
++				at := l.ackDeadline(now, s.ctlLossy)
++				if at.IsZero() || at.After(now.Add(2*time.Millisecond)) {
++					ctl.early.Add(1)
++					continue
++				}
++				ctl.bypass.Add(1)
++			}
+ 			laneBuf[nLanes] = l
+ 			nLanes++
+ 		}
+@@ -2809,7 +2876,10 @@
+ 		maxRanges := min(MaxAckRanges, max(0, (rem-26)/4))
+ 		largest, cum, delayUS, rxMonoUS, bm, count, dirty := l.snapshotAckInto(now, s.epoch, rangeBuf[:maxRanges])
+ 		if dirty {
++			mark := len(dst)
+ 			dst = AppendPathAck(dst, l.id, largest, cum, delayUS, rxMonoUS, bm, rangeBuf[:count])
++			niFormPath.Add(1)
++			niFormPathBytes.Add(uint64(len(dst) - mark))
+ 		}
+ 	}
+ 	return dst
+@@ -2817,16 +2887,21 @@
+ 
+ func (s *Session) trySendAckOnly(now time.Time) bool {
+ 	s.stateMu.Lock()
+-	lane := s.fabric.PickLowestLatencyLane(s.lanes, now, 0, s.server)
++	lane := s.ctlPick(now)
+ 	s.stateMu.Unlock()
+-	return lane != nil && s.sendAckOnly(lane, now)
++	ok := lane != nil && s.sendAckOnly(lane, now)
++	if ok && !s.server {
++		s.ctlLast = lane.id
++		trWrite(13, trT(now), int64(lane.id), trB(lane.isV6), trB(s.ctlSession), trB(s.ctlLossy))
++	}
++	return ok
+ }
+ 
+ func (s *Session) sendAckOnly(lane *laneState, now time.Time) bool {
+ 	buf := getPlainBuf()
+ 	defer putPlainBuf(buf)
+ 	limit := int(lane.mtu.Load()) - s.wireOverhead()
+-	plain := s.appendPendingAcks(buf[:0], limit, now, true)
++	plain := s.appendPendingAcks(buf[:0], limit, now, true, true)
+ 	if len(plain) == 0 {
+ 		return false
+ 	}
+@@ -3055,7 +3130,7 @@
+ 
+ // --- Zero-Copy Sealing & Transmission ---
+ 
+-func (s *Session) sealAndRecordPacket(lane *laneState, now time.Time, plain []byte, symID uint32, ackEliciting bool) (*[MaxWireDatagram]byte, TxPacket, bool) {
++func (s *Session) sealAndRecordPacket(lane *laneState, now time.Time, plain []byte, symID uint32, ackEliciting bool, trPN *uint64) (*[MaxWireDatagram]byte, TxPacket, bool) {
+ 	if len(plain) == 0 {
+ 		return nil, TxPacket{}, false
+ 	}
+@@ -3068,6 +3143,7 @@
+ 		s.reclaimIdleLocked(s.fabric.GroupFor(lane), now)
+ 	}
+ 	pktNum := lane.nextPktNum
++	*trPN = pktNum
+ 	lane.nextPktNum++
+ 	remote := lane.remoteAddr
+ 	localIP := lane.localIP
+@@ -3105,12 +3181,12 @@
+ 		lane.reserveWrite(pktNum, uint64(wireLen))
+ 		lane.storeSent(sentSlot{
+ 			meta: SentPktMeta{
+-				PktNum: pktNum,
+-				train:  s.fabric.GroupFor(lane).nextTrain(now),
+-service:s.fabric.GroupFor(lane).serviceTime(wireLen),
+-				SentAt: now,
+-				Bytes:  wireLen,
+-				SymID:  symID,
++				PktNum:  pktNum,
++				train:   s.fabric.GroupFor(lane).nextTrain(now),
++				service: s.fabric.GroupFor(lane).serviceTime(wireLen),
++				SentAt:  now,
++				Bytes:   wireLen,
++				SymID:   symID,
+ 			},
+ 		})
+ 	}
+@@ -3128,7 +3204,7 @@
+ 	}, true
+ }
+ 
+-func (s *Session) writePreparedBatch(lane *laneState, pkts []TxPacket, wire, tracked uint64, now time.Time, grp *GroupCC) int {
++func (s *Session) writePreparedBatch(lane *laneState, pkts []TxPacket, wire, tracked uint64, now time.Time, grp *GroupCC, trPN uint64, trKind int64) int {
+ 	if len(pkts) == 0 {
+ 		return 0
+ 	}
+@@ -3141,7 +3217,15 @@
+ 			_ = lane.railSend(pkts[i].Data)
+ 		}
+ 	} else if lane.socket != nil {
++		trLo := trMono()
+ 		n, err = WriteUDPBatch(lane.socket, s.server, lane.caps, pkts)
++		trHi := trMono()
++		var sent int64
++		for i := 0; i < n; i++ {
++			sent += int64(len(pkts[i].Data))
++		}
++		trWrite(1, trT(now), trB(lane.isV6), int64(lane.id), int64(trPN), int64(len(pkts)), int64(n),
++			sent, int64(tracked), trLo, trHi, trKind, trB(err != nil))
+ 	} else {
+ 		n, err = 0, net.ErrClosed
+ 	}
+@@ -3149,7 +3233,8 @@
+ }
+ 
+ func (s *Session) transmitPacket(lane *laneState, now time.Time, plain []byte, symID uint32, ackEliciting bool) bool {
+-	wire, tp, ok := s.sealAndRecordPacket(lane, now, plain, symID, ackEliciting)
++	var trPN uint64
++	wire, tp, ok := s.sealAndRecordPacket(lane, now, plain, symID, ackEliciting, &trPN)
+ 	if !ok {
+ 		if symID != 0 {
+ 			s.arqTx.Feedback(nil, []LostSymEvent{{ID: symID, SentAt: now}})
+@@ -3162,7 +3247,7 @@
+ 	if ackEliciting {
+ 		tracked = uint64(len(tp.Data))
+ 	}
+-	n := s.writePreparedBatch(lane, one[:], uint64(len(tp.Data)), tracked, now, nil)
++	n := s.writePreparedBatch(lane, one[:], uint64(len(tp.Data)), tracked, now, nil, trPN, 0)
+ 	putWireBuf(wire)
+ 	return n == 1
+ }
+diff --git a/internal/rill/std_quic.go b/internal/rill/std_quic.go
+--- a/internal/rill/std_quic.go
++++ b/internal/rill/std_quic.go
+@@ -1275,7 +1275,7 @@
+ 		serverDCID [stdFast1RTTCIDLen]byte
+ 		meta       [stdFast1RTTMetaLen]byte
+ 	)
+-	if !cubicMode && cliMeta != nil {
++	if niMode!="std" && !cubicMode && cliMeta != nil {
+ 		if cr, cs, ss, ok1 := cliMeta.keyLog.PopSingle(); ok1 {
+ 			if cDCID, sDCID, ok2 := mux.ObservedClientHandshakeCIDs(); ok2 && cliMeta.verifyFastMeta(cDCID, sDCID) {
+ 				wantFast = true

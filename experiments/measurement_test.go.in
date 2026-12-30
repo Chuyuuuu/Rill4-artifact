@@ -1,0 +1,58 @@
+package rill
+
+import (
+    "testing"
+    "time"
+)
+
+// Exercise accounting independently of a noisy transfer. One test process,
+// one session, a fresh sender for every intervention.
+func TestStudyAttribution(t *testing.T) {
+    a:=time.Now()
+    put:=func(s *arqSender,n int) {
+        for i:=0;i<n;i++ {
+            if _,ok:=s.Register([]byte("data"),false,1,a);!ok {t.Fatal("register")}
+        }
+    }
+    s:=newARQSender()
+    defer s.Close()
+    put(s,5)
+    niMode="full"
+    // Lose 3, then selectively retire it. 2 is a gap, 4 and 5 are unknown.
+    s.Feedback(nil,[]LostSymEvent{{ID:3,SentAt:a}})
+    if !s.HasLostPending(){t.Fatal("loss missing")}
+    f:=niEvent{1,a}
+    s.ApplySymAck(1,2,f)
+    if s.live!=3 || niRetired.Load()!=2 || niBits.Load()!=1 || niCancel.Load()!=1 || s.HasLostPending(){
+        t.Fatal("unexpected live, bitmap, or cancellation count")
+    }
+    // Same record, repeated ACK, stale loss. None should re-open a slot.
+    s.Feedback([]uint32{1,1},[]LostSymEvent{{ID:3,SentAt:a}},f)
+    s.ApplySymAck(1,2,f)
+    if niRetired.Load()!=2 || niSame.Load()!=1 || s.HasLostPending() {t.Fatal("duplicate or stale feedback")}
+    s.Feedback([]uint32{2,3,3},nil,niEvent{2,a.Add(11*time.Millisecond)})
+    if niOther.Load()!=1 || niGt1.Load()!=1 || niGt10.Load()!=1 || niGt40.Load()!=0 || s.live!=2 {
+        t.Fatal("distinct record matching")
+    }
+    s.Feedback(nil,[]LostSymEvent{{ID:4,SentAt:a}})
+    _,id:=s.Retransmit(nil,100,2,a.Add(time.Millisecond))
+    if id!=4 || niRetry.Load()!=1 || niCross.Load()!=1 {t.Fatal("retry accounting")}
+    s.Feedback(nil,[]LostSymEvent{{ID:4,SentAt:a}})
+    if s.HasLostPending() {t.Fatal("stale loss queued a second copy")}
+    niMode="ignore"
+    s.ApplySymAck(5,0,f)
+    if s.live!=2 {t.Fatal("ignore applies feedback")}
+    niMode="cum"
+    s.ApplySymAck(4,1,f)
+    if s.live!=1 || niBits.Load()!=1 || niRetired.Load()!=3 {t.Fatal("bitmap applied in cum")}
+    s.Feedback([]uint32{5},nil,niEvent{3,a})
+    if s.live!=0 || s.InflightCount()!=0 {t.Fatal("unreleased symbol")}
+    niMode="path"
+    r:=new(arqReceiver)
+    if !r.OnSource(2)||r.OnSource(2)||!r.HasGap(){t.Fatal("path must preserve deduplication and gaps")}
+    if z:=r.symAckDeadline(a);!z.IsZero(){t.Fatal("unexpected scheduled session ACK")}
+    if _,_,_,ok:=r.SnapshotSymAck(a);ok{t.Fatal("unexpected session ACK")}
+    niMode="full"
+    if cum,hi,bm,ok:=r.SnapshotSymAck(a);!ok||cum!=0||hi!=2||bm!=2{t.Fatal("pending gap lost")}
+    if !r.OnSource(1) || r.HasGap(){t.Fatal("expected closed gap")}
+}

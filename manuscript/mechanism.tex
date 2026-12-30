@@ -1,0 +1,122 @@
+\section{Dual-level acknowledgments}
+\label{sec:mechanism}
+
+\subsection{What each report confirms}
+
+A \texttt{PathAck} names a lane and identifies packets by
+prefix, bitmap and optional ranges. Packet history maps the
+acknowledged packets to symbols. The ACK can return on another
+lane.
+
+A \texttt{SymAck} reports a session prefix $c$, the distance to
+the highest observed ID and a 64-bit mask. Bit $j$ confirms
+$c+1+j$ for $0\leq j<64$. In Fig.~\ref{fig:example}b, $c=1$
+and mask 6 cover symbols 1, 3 and 4. Because a missing bit may
+reflect cross-path reordering, loss detection stays at the lane
+layer. Either report releases a live repair entry, while
+\texttt{PathAck} supplies the per-attempt attribution needed
+for congestion control.
+
+\subsection{Sharing a receiver scheduler}
+
+A Rill/4 payload, or \emph{record}, can carry both reports.
+Packing them together saves a write and lets one deadline
+flush reports that would otherwise wait.
+
+A gap or estimated loss of at least 4\% in either traffic
+class shortens the lane timer from 12 to 6\ms{} and lowers its
+packet threshold from 32 to 10. With new data and an open gap,
+session feedback is due 12\ms{} after the last snapshot.
+Closing a reported gap makes it due immediately. Either
+trigger can flush pending lane ACKs. Reports can also
+accompany data.
+
+\begin{table}[t]
+\centering
+\caption{Rill/4 feedback processing~\cite{rill}. R1--R2 and S1--S3
+describe the protocol. M1--M3 observe the same events in the
+instrumented build.}
+\label{tab:arch}
+\footnotesize
+\begin{tabular}{@{}l@{\enspace}p{\dimexpr\linewidth-2.5em\relax}@{}}
+\toprule
+\multicolumn{2}{@{}l}{\textbf{Receiver scheduling}}\\
+\midrule
+R1 & \texttt{checkAckStatus} checks pending lanes first. If none is
+due, it considers the session deadline. Either can trigger a
+standalone ACK.\\[2pt]
+R2 & For a standalone ACK, choose a healthy lane by smoothed
+RTT, queue delay and loss. \texttt{appendPendingAcks} takes an
+eligible session snapshot and packs pending lane reports as
+space permits.\\
+\midrule
+\multicolumn{2}{@{}l}{\textbf{Sender processing}}\\
+\midrule
+S1 & On encountering \texttt{SymAck}, apply it immediately to live
+entries in the repair buffer. Defer \texttt{PathAck} frames.\\[2pt]
+S2 & At record end, map newly acknowledged packets to symbol
+IDs using the lane's sent-packet history. This lookup is independent
+of whether S1 released the symbol.\\[2pt]
+S3 & Check for losses and update each affected congestion group
+once. Pass the IDs to the repair buffer, where only live entries
+can be released.\\
+\midrule
+\multicolumn{2}{@{}l}{\textbf{Measurement hooks at the sender}}\\
+\midrule
+M1 & Assign a local record number before dispatch.\\[2pt]
+M2 & Just before S1 releases an entry, save its symbol ID, record
+number and receive time in a separate shadow ring.\\[2pt]
+M3 & For each ID passed to the repair buffer in S3, check the
+shadow ring before testing whether the entry is live. Count the
+first match by record number and clear the mark.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Which report supplied earlier evidence?}
+\label{sec:attribution}
+
+The sender processes session reports immediately but defers
+lane ACKs to record end (Table~\ref{tab:arch}, S1--S3). A
+session report can thus receive credit even when a lane ACK
+precedes it on the wire. Because records can share timestamps,
+we number them before dispatch. Before release, we save the
+full symbol ID and record number in a shadow ring. At the
+first subsequent lane match, the sender compares record
+numbers under lock and clears the mark (M1--M3). No trace
+field is transmitted.
+
+A software test checked both processing orders against set
+membership for 1,024 pairs of ID sets, including duplicates,
+tied times and reused slots. Performance runs kept the
+original order.
+
+Of $S$ registered symbols, let $R$ count session-first
+releases and $E$ those among them for which session evidence
+arrived strictly earlier. Each of the $C$ same-record matches
+rules out a lead regardless of handler order. For $S,R>0$,
+\begin{equation}
+  \label{eq:account}
+  0 \leq \frac{E}{S} \leq \frac{R-C}{S}
+  = \frac{R}{S}\left(1-\frac{C}{R}\right).
+\end{equation}
+Of the $R-C$ candidates, $D$ matched a different record and
+$R-C-D$ remained unmatched. Packet history can expire, and
+lock order can differ from arrival order. The bound applies
+only to the observed trace. Suppressing reports changes future
+traffic, so we also intervene in the protocol.
+
+\subsection{How far can a deadline advance lane ACKs?}
+
+Let $t_L$ be the earliest pending lane deadline and $t_S$ the
+session deadline on the same clock. If both lie ahead, all
+reports fit, service is prompt and no traffic intervenes, the
+session trigger can advance the batch by
+\begin{equation}
+  \label{eq:advance}
+  \Delta = t_L-\min(t_L,t_S) = \max(0,t_L-t_S).
+\end{equation}
+In Fig.~\ref{fig:example}a, $t_L=\min(6,7)=6$\ms{} and a gap
+with the last snapshot at $-10$\ms{} gives $t_S=2$\ms{}.
+Both ACKs advance by 4\ms{} in this example.
+Section~\ref{sec:startup} measures the slack at actual writes.

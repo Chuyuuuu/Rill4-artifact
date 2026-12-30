@@ -1,0 +1,3 @@
+experiment,arm,condition,round,start_utc,stage,reason
+pico,spc,burst,5,2026-12-29T04:49:58.766+00:00,transfer,ValueError:pico closed before FINISH
+pico,spc,burst,15,2026-12-29T05:22:50.003+00:00,transfer,ValueError:pico closed before FINISH

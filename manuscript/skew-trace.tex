@@ -1,0 +1,36 @@
+\subsection{Why the slower path finished later at 40/240 ms}
+\label{sec:skewtrace}
+
+Relative to Path, Timer increased forward drops on A by 13.48
+frames per transfer remotely and 13.19 on the guest. B lost
+9.77 and 8.00 fewer frames, respectively. For bytes $V_B$
+departing B's forward queue at configured rate $C_B$, the
+extra serialization budget $8\Delta V_B/C_B$ was 22.29 and
+19.81\ms{}. The observed completion penalties were 23.14 and
+19.49\ms{}. The budget includes headers and settlement.
+Service on the two links can overlap.
+
+In 16 fresh guest pairs, A took the extra startup cut in five
+Timer runs and no Path runs. B never took it. At 400--600\ms{}
+Timer submitted 3.62\mbps{} less on A [1.36, 5.87] and
+A's queue held 16.46 fewer frames on average [3.51, 29.41].
+
+Using lane and packet number, we matched the first received
+copy of each stream-bearing symbol to its UDP write.
+Completion followed the last such receipt by at most
+0.67\ms{}. B delivered that symbol in 15 Timer and 12 Path
+transfers. Timer shifted 36.31 first receipts per transfer to
+B [8.24, 64.38]. Initial assignments to B accounted for 4.31,
+additional A-to-B repairs for 9.50 and fewer B-to-A repairs
+for 22.50. Each arm saw five duplicate arrivals in total.
+Retry counts differed by $-0.06$ $[-11.70,11.57]$ per
+transfer.
+
+Timer's last useful B write finished 39.70\ms{} later [7.98,
+71.42]. Transit to the receiver shortened by 0.51\ms{} and the
+remaining time to verification by 3.09\ms{}. The net delay was
+36.10\ms{} [4.19, 68.01]. Excluding the five rounds flagged
+for guest scheduling reduced it to 18.91\ms{} $[-3.22,41.04]$.
+The traces place the delay before the last B write but cannot
+isolate a single controller decision responsible for the shift
+in repairs.

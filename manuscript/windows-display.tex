@@ -1,0 +1,29 @@
+\begin{table*}[t]
+\centering
+\caption{Routing and buffer controls on the remote host, 32 rounds.
+Each rate is median goodput in Mbit/s. Parentheses count transfers
+in which both groups applied the startup multiplier. Pin sends
+standalone ACKs on A. The last column for each arm gives the paired
+Pin/Auto change in percent with a simultaneous 95\% interval.}
+\label{tab:route}
+\small
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}rrrrrrrr@{}}
+\toprule
+\multicolumn{2}{c}{Path B}&\multicolumn{3}{c}{Path}&\multicolumn{3}{c}{Timer}\\
+\cmidrule(lr){1-2}\cmidrule(lr){3-5}\cmidrule(l){6-8}
+RTT (ms)&Limit&Auto&Pin&Pin/Auto&Auto&Pin&Pin/Auto\\
+\midrule
+\tableinput{auto/route}
+\bottomrule
+\end{tabular*}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\fig{\textwidth}{windows}
+\caption{Remote sender state. Legends give B's frame limit.
+A only pins standalone ACKs. Lines show the median sum of lane
+allocations over 32 transfers every 20\,ms once both groups
+have reported. Shading marks 400--600\,ms.}
+\label{fig:windows}
+\end{figure*}

@@ -1,0 +1,78 @@
+{
+  "series": {
+    "returnguest": {
+      "seed": 970293,
+      "blocks": 32,
+      "scope": "six",
+      "host": "guest"
+    },
+    "factorremote": {
+      "seed": 391577,
+      "blocks": 32,
+      "scope": "all",
+      "host": "remote"
+    },
+    "strictclient": {
+      "seed": 296047,
+      "blocks": 8,
+      "scope": "strict",
+      "host": "client"
+    },
+    "routewan": {
+      "seed": 683041,
+      "blocks": 8,
+      "scope": "all",
+      "host": "cross"
+    }
+  },
+  "workload": "4 MiB SHA-256 verified, one established download, four lanes, rate 24 Mbit/s per direction per group, estimate 40, ceiling 250",
+  "fixed": {
+    "a": 160,
+    "slack_ms": 2,
+    "loss_threshold": 0.04,
+    "unresolved_gap_ms": 12,
+    "hold_ms": 2
+  },
+  "matrix": "16 path/timer cells at 40/40 and 40/60 x 160/180 frames B x normal/forced A for standalone ACKs. Six arms under Return 20. Full auto and joint at 4 profiles, individual gates at Equal and Return 20. Shared baseline rows counted once.",
+  "cross": "Two distinct KVM hosts. Add the same profiles at client-side netem to native IPv4/IPv6 RTT. These are extra delays and drops, not total path RTT or end-to-end loss. Port and site identities are not shipped.",
+  "analysis": {
+    "resample_blocks": 20000,
+    "bootstrap_seed": 839217,
+    "unit": "matched log goodput within host and block",
+    "estimand": "Geometric mean ratio, pointwise percentile 95 percent intervals. Simultaneous centered max-t intervals within prelisted families per host. Only complete matched sets for each family. Report all other rows and integrity failures.",
+    "route_order": "At natural routing hold B at 160, then change B to 180 at 40/60. Contrast RTT effect under pinned A and ordinary selection. Report interactions, not additive causal shares.",
+    "loss_chain": [
+      "timer/path",
+      "pad/timer",
+      "ignore/pad",
+      "full/ignore",
+      "ignore/path",
+      "full/path",
+      "piggy/path",
+      "full/piggy",
+      "full*path/(timer*piggy)"
+    ],
+    "gates": "Full joint / Full automatic in four profiles, single switches at Equal and Return 20. No optimization from measured outcomes."
+  },
+  "strict": {
+    "name": "strictclient",
+    "host": "client",
+    "seed": 296047,
+    "blocks": 8,
+    "condition": [
+      "separate",
+      "merged"
+    ],
+    "profile": [
+      "even",
+      "b60"
+    ],
+    "arm": [
+      "path",
+      "timer"
+    ],
+    "policy": "pin",
+    "limit_b": 160,
+    "description": "Post hoc check prompted by residual piggybacks on B. Keep both arms pinned, both limits at 160 and use a common 0/10 ms pre-bridge delay on reverse B. Redirect all B return frames to the A queue only in merged. Inspect B departures, drops before the merge and empirically measured sender RTTs. Use four within-block merged/separate log contrasts, same percentile and simultaneous methods. No WAN traffic in this series."
+  }
+}

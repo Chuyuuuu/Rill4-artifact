@@ -1,0 +1,43 @@
+% Schedule the delay plot for the page where the timing study begins.
+\begin{figure*}[t]
+\centering
+\fig{\textwidth}{timing}
+\caption{Four MiB transfers at six RTTs on B with A at 40\,ms. Panels
+(a) and (b) show median goodput with interquartile ranges, 48
+remote and 32 guest rounds. Panel (c) pools forward drops as
+a percentage of offered frames in the remote runs. No loss was injected.}
+\label{fig:timing}
+\end{figure*}
+
+\section{Path capacity and delivery evidence}
+\label{sec:feedback}
+
+\input{capacity}
+\input{primary-results}
+
+\begin{table*}[t]
+\centering
+\caption{Paired goodput change in percent with 95\% intervals. Link A stays at 40\,ms. The two remote comparisons in the first row have simultaneous intervals. Other cells show pointwise bootstrap intervals.}
+\label{tab:hosts}
+\small
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}rrrrr@{}}
+\toprule
+&\multicolumn{2}{c}{Timer / Path, deadline without the field}
+&\multicolumn{2}{c}{Full / Timer, adding the field}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+B (ms) & Remote, 48 rounds & Guest, 32 rounds & Remote, 48 rounds & Guest, 32 rounds\\
+\midrule
+\tableinput{auto/paired-hosts}
+\bottomrule
+\end{tabular*}
+\end{table*}
+
+\input{external}
+
+\section{What the session deadline changes}
+\label{sec:deadline}
+\input{factorial}
+
+\input{factor-results}
+\input{replication-evidence}
+\input{return-controls}

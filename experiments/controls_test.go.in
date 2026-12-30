@@ -1,0 +1,71 @@
+package rill
+
+import (
+    "testing"
+    "time"
+)
+
+func testLane(id uint32, v6 bool, ms int) *laneState {
+    return &laneState{id:id,phase:laneActive,isV6:v6,cc:&PathCC{SRTT:time.Duration(ms)*time.Millisecond}}
+}
+
+func TestReturnPolicy(t *testing.T){
+    a,b:=testLane(1,false,41),testLane(2,true,40)
+    f:=&PathFabric{}
+    lanes:=[]*laneState{a,b}
+    now:=time.Now()
+    pick:=func(pin,hold bool)*laneState{
+        v,_:=f.ctlRank(lanes,now,0,false,1,pin,hold)
+        return v
+    }
+    if pick(false,false)!=b || pick(true,false)!=a || pick(false,true)!=a {t.Fatal("close RTTs")}
+    a.cc.SRTT=43*time.Millisecond
+    if pick(false,true)!=b {t.Fatal("hysteresis exceeded margin")}
+    a.cc.SRTT=41*time.Millisecond
+    a.cc.Quarantined=true
+    if pick(false,true)!=b {t.Fatal("ranking penalty ignored")}
+    a.phase=laneRetired
+    if pick(true,false)!=nil || pick(false,true)!=b {t.Fatal("retired lane")}
+}
+
+func TestSessionGate(t *testing.T){
+    ctl.loss=true
+    defer func(){ctl.loss=false}()
+    niMode="full"
+    r:=&arqReceiver{}
+    if !r.OnSource(1)|| !r.OnSource(3){t.Fatal("gap setup")}
+    now:=r.ctlSince
+    if now.IsZero() || r.symAckDeadline(now)!=now.Add(12*time.Millisecond){t.Fatal("gap threshold")}
+    r.ctlLoss.Store(true)
+    if r.symAckDeadline(now).After(now){t.Fatal("loss gate failed to open")}
+    r.ctlLoss.Store(false)
+    later:=now.Add(12*time.Millisecond)
+    if r.symAckDeadline(later).After(later) {t.Fatal("old gap still blocked")}
+    if _,_,_,ok:=r.SnapshotSymAck(later);!ok{t.Fatal("snapshot not available")}
+    if !r.OnSource(2)|| !r.ctlSince.IsZero() || !r.symAckDeadline(later).IsZero(){t.Fatal("gap closure bypassed gate")}
+    if _,_,_,ok:=r.SnapshotSymAck(later);!ok{t.Fatal("piggyback was blocked")}
+}
+
+func TestSlackBoundary(t *testing.T){
+    ctl.slack=true
+    defer func(){ctl.slack=false}()
+    now:=time.Now()
+    for _,tc:=range []struct{remain time.Duration;only,session,lossy,send bool}{
+        {2*time.Millisecond,true,true,false,true},
+        {2*time.Millisecond+1,true,true,false,false},
+        {10*time.Millisecond,true,false,false,true},
+        {10*time.Millisecond,false,true,false,true},
+        {8*time.Millisecond,true,true,true,true},
+        {8*time.Millisecond+1,true,true,true,false},
+    }{
+        l:=testLane(1,false,40)
+        l.rxAckDirty=true
+        l.rxAckDirtyFlag.Store(true)
+        l.rxLargest,l.rxCumAck,l.rxUnackedPkts=1,1,1
+        l.rxLargestAt=now
+        l.rxAckDeadline=now.Add(tc.remain)
+        s:=&Session{lanes:[]*laneState{l},epoch:now,ctlSession:tc.session,ctlLossy:tc.lossy}
+        got:=s.appendPendingAcks(nil,MaxPlaintext,now,true,tc.only)
+        if (len(got)>0)!=tc.send || l.rxAckDirty==tc.send {t.Fatalf("boundary %+v",tc)}
+    }
+}

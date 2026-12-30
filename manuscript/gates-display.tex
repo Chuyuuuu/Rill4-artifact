@@ -1,0 +1,20 @@
+\begin{table*}[t]
+\centering
+\caption{Changes to Full, one at a time and together. The rate is
+median verified goodput in Mbit/s with the indicated change.
+Percentages compare that policy with unmodified Full in the same rounds.
+Intervals are simultaneous 95\% bootstrap estimates within each metric and host.
+For the two-site columns, delays and loss are additional impairments.}
+\label{tab:gates}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llrrrr@{}}
+\toprule
+&&\multicolumn{3}{c}{Remote}&Two sites\\
+\cmidrule(lr){3-5}\cmidrule(l){6-6}
+Condition&Policy&Rate&Goodput (\%)&Return bytes (\%)&Goodput (\%)\\
+\midrule
+\tableinput{auto/gates}
+\bottomrule
+\end{tabular*}
+\end{table*}

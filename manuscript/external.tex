@@ -1,0 +1,13 @@
+\subsection{Changing the workload and queue}
+\label{sec:controls}
+
+We repeated the four primary arms on the guest in Equal, Skew,
+Symmetric 5, Return 20, Burst and Shared. All 1,056 transfers
+completed. With four concurrent 1\mib{} streams (20 rounds),
+same-record overlap was 99.67\%. In Equal, Full/Path was
+$-2.41\%$ $[-5.26,0.69]$ and Path's median rose from 36.70 to
+41.98\mbps{}. With one stream, a 500\ms{} queue allowance and
+a 16\mbps{} initial rate (24 rounds), overlap was 99.49\%.
+Full/Path in Equal was $-0.66\%$ $[-1.64,0.29]$. Neither
+experiment included Timer, so neither isolates the effect of
+the session deadline.

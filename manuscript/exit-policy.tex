@@ -1,0 +1,70 @@
+\subsection{Separating feedback policy from startup exit}
+\label{sec:policy}
+
+We tested \emph{Piggy+Omit} to avoid the extra cuts seen with
+receiver gating. Session reports accompany existing writes. A
+standing queue without a new peak still ends startup at $r_c$,
+possibly in both groups. We omit the factor in
+Eq.~\eqref{eq:factor} only on that transition. Early loss
+exits and later drains are unchanged.
+
+In 16 guest rounds we crossed Full and Piggy with both exit
+rules at 40/40\ms{}. At 40/240\ms{} we ran Full and Piggy+Omit
+alongside the traced pair in Section~\ref{sec:skewtrace}. At
+equal RTTs, both groups took the original extra cut in ten
+Piggy and three Full runs. Piggy delivered 6.76\% less goodput
+than Full [1.48, 11.76]. Omit raised Piggy's goodput by 7.77\%
+[3.02, 12.73] and Full's by 1.12\% $[-4.23,6.77]$. The
+interaction was $+6.57\%$ $[-0.67,14.34]$.
+
+Piggy+Omit cut return traffic relative to Full by 15.37\%
+[11.81, 18.78] at 40/40\ms{} and 15.14\% [12.83, 17.39]
+at 40/240\ms{}. Goodput changed by $+0.48\%$
+$[-4.11,5.29]$ and $+2.22\%$ $[-1.03,5.58]$. Neither
+interval lies wholly within the 5\% equivalence band.
+
+\subsection{Operation after startup}
+\label{sec:long}
+
+We timed each MiB of a verified 32\mib{} download over
+independent emulated links in ten randomized guest rounds per
+RTT pair. Both groups left startup by 1.76\,s and before
+16\mib{} in all 60 runs. Each then completed at least 11
+feedback rounds and probed during the second half
+(Fig.~\ref{fig:rates}a,b). Over the last 16\mib{}, Full, Piggy
+and Piggy+Omit delivered medians of 44.62, 44.58 and
+44.67\mbps{} at 40/40\ms{} and 43.18, 43.45 and 43.82\mbps{}
+at 230/230\ms{}. Between the third and fourth 8\mib{}
+intervals, Piggy+Omit rates changed by $+0.07\%$
+$[-1.40,1.57]$ and $-0.92\%$ $[-3.42,1.65]$, respectively.
+
+Compared with Full, the revised policy cut return bytes by
+14.54\% [13.43, 15.65] and 15.24\% [12.24, 18.14]. Goodput
+rose 1.15\% [0.03, 2.29] and 1.98\% [0.09, 3.90]. For the last
+16\mib{} alone, both goodput intervals spanned zero. Excluding
+rounds flagged for scheduling left five and three rounds.
+Return bytes still fell by 14.10\% and 14.68\%, with
+whole-transfer goodput changes of $+0.60\%$ and $-0.05\%$.
+
+\subsection{Competition with a single CUBIC flow}
+\label{sec:sharing}
+
+A backlogged Linux CUBIC flow started two seconds before
+a 16\mib{} download on one shared 24\mbps{}, 40\ms{} link.
+Ten randomized rounds compared Full, Piggy, Piggy+Omit,
+a second CUBIC flow and \emph{Budget}, which sets both the
+initial rate and ceiling of Piggy+Omit to 12\mbps{}.
+The interval between receiver counter reads exceeded
+the request time by at most 0.8\%. For entrant and incumbent rates $x,y$ over
+this interval, we computed the incumbent share $y/(x+y)$
+and Jain's index $(x+y)^2/[2(x^2+y^2)]$~\cite{jain} per run.
+
+The incumbent took a median 69.95\% against another CUBIC flow
+and 28.90\% against Piggy+Omit (Fig.~\ref{fig:rates}c). The
+paired mean decline was 37.36 percentage points [26.72,
+48.00]. Budget raised the median share to 55.95\%. The median
+index was 0.982, yet the incumbent received over 85\% in four
+runs. Relative to Piggy+Omit, the mean paired index change was
+$+0.002$ $[-0.174,0.177]$. All ten rounds had at least one
+scheduling flag. A fixed allocation can protect an incumbent
+but does not ensure equal service.

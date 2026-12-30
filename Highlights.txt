@@ -1,0 +1,5 @@
+- Dual-level multipath feedback couples delivery evidence with ACK scheduler timing.
+- Rill/4 aggregates independent QUIC paths, raising goodput 82.32% at equal delay.
+- Lane ACKs covered 99.39% of session-first releases in the same feedback record.
+- Earlier ACKs cut paired startup rate drops at 40/40 ms but hurt at 40/240 ms.
+- Piggybacked reports with revised exit saved about 15% return bytes at 32 MiB.

@@ -1,0 +1,172 @@
+\section{Evaluation method}
+\label{sec:design}
+
+\subsection{Interventions and outcomes}
+
+Each transfer uses fresh processes and identities. Within each
+study and architecture, arms share a build except for the
+logging check in Section~\ref{sec:startup}. The primary setup
+uses four lanes, an initial rate of 40\mbps{}, a ceiling of
+250\mbps{}, no TCP fallback and no speculative copies.
+
+\begin{table}[t]
+\centering
+\caption{Session ACK interventions. The first four rows form the primary study. Timing trials use all but Prefix. All retain gap detection, duplicate checks and lane ACKs.}
+\label{tab:arms}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llll@{}}
+\toprule
+Arm & Deadline & Field & Sender action\\
+\midrule
+Full & On & Report & Apply both parts\\
+Prefix & On & Report & Apply prefix\\
+Ignore & On & Report & Ignore\\
+Path & Off & Empty & None\\
+\midrule
+Timer & On & Empty & None\\
+Piggy & Off & Report & Apply both parts\\
+Pad & On & Padding & None\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Full/Path changes scheduling and evidence together
+(Table~\ref{tab:arms}). Full/Ignore tests sender use and
+Full/Prefix tests the bitmap. By default, we download one
+pseudorandom 4\mib{} object from memory over an established
+session. Timing includes stream opening, closure and
+verification of SHA-256 and length. Concurrent streams are
+timed from a common start through the last check. Goodput is
+in decimal Mbit/s.
+
+\subsection{Controlled links}
+\label{sec:links}
+
+In controlled trials the client, bridges and server occupy
+separate network namespaces on one Linux host. We disable
+segmentation and receive aggregation on virtual Ethernet
+pairs~\cite{jaeger} and apply \texttt{netem} in both directions.
+
+\begin{table}[t]
+\centering
+\caption{Twelve primary conditions. Rates of added loss are percentages.
+Forward is server to client. The return direction also carries requests
+and transport control traffic.}
+\label{tab:conditions}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Condition & RTTs (ms) & Forward & Return\\
+\midrule
+Equal & 40, 40 & 0 & 0\\
+Equal 5 & 40, 40 & 5 & 5\\
+Skew & 40, 160 & 0 & 0\\
+Symmetric 1 & 40, 160 & 1 & 1\\
+Symmetric 5 & 40, 160 & 5 & 5\\
+Symmetric 10 & 40, 160 & 10 & 10\\
+Forward 5 & 40, 160 & 5 & 0\\
+Return 5 & 40, 160 & 0 & 5\\
+Return 20 & 40, 160 & 0 & 20\\
+Burst & 40, 160 & 1 & 1\\
+Shared & 40 & 0 & 0\\
+Shared 5 & 40 & 5 & 5\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\input{capacity-display}
+
+% Schedule the primary results alongside the attribution analysis.
+\begin{figure*}[t]
+\centering
+\fig{\textwidth}{overlap}
+\caption{Primary study on the Debian guest. (a) Symbols first retired by
+the session handler per 1,000 registered. (b) The subset without a
+positive lane match in the same record, also per 1,000 registered.
+The horizontal scales differ. (c) Paired change in verified goodput
+from Path to Full. Whiskers show simultaneous 95\% intervals over the
+twelve conditions, using 32 rounds.}
+\label{fig:overlap}
+\end{figure*}
+
+A carries IPv4 and B carries IPv6. Each link provides
+24\mbps{} per direction with a 1,500-byte MTU. In Shared and
+Shared 5 the families use one pair of queues. For one-way
+delay $d$ in seconds and rate $r$ in bit/s, each queue holds
+$\lceil (d+0.060)r/(8\cdot1500)\rceil$ frames, allowing 60\ms{}
+beyond propagation for full frames. Smaller packets and
+timer granularity affect service~\cite{netem}.
+Section~\ref{sec:route} varies this limit independently.
+
+Finite queues can drop frames even at zero injected loss
+(Table~\ref{tab:conditions}). We inject independent erasures
+except in Burst, where a Gilbert--Elliott process enters the
+bad state with probability $0.25/99$ and leaves with
+probability $0.25$. It drops every frame in the bad state and
+none otherwise. Stationary loss is 1\% with a mean run of
+four.
+
+We apply loss 350\ms{} after establishing lanes under the
+configured rate and delay. Classifiers count offered frames
+and bytes, including headers, repairs and control traffic.
+Queue counters record departures and drops. Both cover the
+download plus 320\ms{} for feedback. Boundaries may differ by
+a few frames.
+
+\paragraph{Hosts and timing checks.}
+Our two Arm64 hosts each used two vCPUs and Go 1.27.5. The
+Debian guest ran Linux 6.12.122 with iproute2 6.15, and the
+remote KVM ran Linux 7.0.0 with \texttt{tc} 6.19. Four
+calibrations per condition sent 4,096 sequenced 192-byte UDP
+payloads per direction and family. Median one-way delay errors
+stayed within 0.17 and 0.16\ms{}, respectively. Mean Burst
+loss runs were 4.03 and 4.14 packets. Without added loss, each
+host sent 294,912 probes. All 385 drops occurred in one guest
+Skew run with transmit lag over 100\ms{}.
+
+We retain guest blocks where a 10\ms{} progress poll
+returned at least 50\ms{} late, including setup and settling.
+Longer transfers have more chances to trigger this flag.
+
+\subsection{Blocking and uncertainty}
+\label{sec:stats}
+
+Each of 32 primary rounds randomizes twelve conditions, then
+four arms per condition. Each link and direction uses fresh
+seeds per block. Shared seeds can yield different losses as
+traffic changes. Timeouts were 30\,s for the primary and
+workload studies, 45\,s for the other original series and
+105\,s for the new guest tests.
+
+For arms $x,y$, condition $p$ and round $b$, let $g_{bpx}$ denote
+goodput and $d_{bp}=\log(g_{bpx}/g_{bpy})$. The summary \mbox{percentage} for
+$P$ conditions and $B$ rounds is
+\begin{equation}
+ \label{eq:estimand}
+  100\left[\exp\left(\frac{1}{B}\sum_b\frac{1}{P}
+                      \sum_p d_{bp}\right)-1\right].
+\end{equation}
+Conditions receive equal weight and comparisons stay paired
+within rounds~\cite{geomean,benchmark}. Positive values favor $x$.
+
+We resample whole rounds 20,000 times for pointwise 95\%
+percentile intervals, assuming exchangeability. Grouping
+adjacent rounds checks for slower changes. We compute
+Bonferroni-adjusted paired Student intervals separately for
+the twelve primary contrasts and the two planned timing
+contrasts. The post hoc comparisons in
+Sections~\ref{sec:baseline} and~\ref{sec:skewtrace} and the
+new guest tests use pointwise paired Student intervals on log
+ratios for rates and byte costs, and differences for times and
+counts.
+
+The remote factorial comprised 32 rounds of 35 transfers.
+For routing and buffering (42 contrasts), return routing (4),
+Return 20 (9) and scheduling (10), simultaneous intervals use
+the 95th percentile of the maximum absolute centered bootstrap
+contrast divided by its original paired standard error,
+separately by family, host and outcome.
+
+After a controller restart, fresh seeds replaced an unverifiable
+exploratory run. HTTP/3 collection resumed from verified
+prefixes of 88 and 641 records. We retained both failures.

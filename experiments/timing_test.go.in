@@ -1,0 +1,90 @@
+package rill
+
+import (
+	"bytes"
+	"testing"
+	"time"
+)
+
+// A first out-of-order symbol makes a session deadline immediately eligible.
+// One packet on a fresh lane cannot have reached the lane threshold.
+func TestStudyFeedbackArms(t *testing.T) {
+	defer func() { niMode = "full" }()
+	now := time.Now()
+	fresh := func() *Session {
+		lane := &laneState{id: 1, phase: laneActive}
+		s := &Session{epoch: now.Add(-time.Second), lanes: []*laneState{lane}}
+		if !lane.recordRxPkt(1, true, now) || !s.arqRx.OnSource(2) {
+			t.Fatal("fixture")
+		}
+		return s
+	}
+	var reference, without []byte
+	for _, tc := range []struct {
+		name                   string
+		eligible, exposeGap    bool
+		session, path          int
+	}{
+		{"full", true, true, 1, 1},
+		{"path", false, true, 0, 1},
+		{"timer", true, true, 0, 1},
+		{"piggy", false, true, 1, 1},
+		{"pad", true, true, 0, 1},
+		{"ignore", true, true, 1, 1},
+		{"post", true, true, 1, 1},
+		{"nogap", true, false, 1, 1},
+		{"bare", false, false, 0, 1},
+		{"due", true, true, 1, 0},
+		{"duepath", false, true, 0, 0},
+		{"dueignore", true, true, 1, 0},
+	} {
+		niMode = tc.name
+		s := fresh()
+		if s.arqRx.HasGap() != tc.exposeGap || s.arqRx.OnSource(2) {
+			t.Fatalf("%s gap hint or deduplication", tc.name)
+		}
+		if due, _ := s.checkAckStatus(now,s.arqRx.HasGap()); due != tc.eligible {
+			t.Fatalf("%s deadline",tc.name)
+		}
+		// 模拟已有可搭载反馈的数据包，独立于上面的计时器决策。
+		msg := s.appendPendingAcks(nil,MaxPlaintext,now,s.arqRx.HasGap())
+		var sym, path int
+		err := ParseFrames(msg,func(f Frame) error {
+			switch f.Type {
+			case FrameSymAck:
+				sym++
+				if f.CumSym!=0 || f.HighestSym!=2 || f.SymBitmap!=2 {
+					t.Fatalf("%s session body",tc.name)
+				}
+			case FramePathAck:
+				path++
+				if f.LargestAcked!=1 {t.Fatalf("%s lane body",tc.name)}
+			}
+			return nil
+		})
+		if err!=nil || sym!=tc.session || path!=tc.path {
+			t.Fatalf("%s decoded session=%d lane=%d err=%v",tc.name,sym,path,err)
+		}
+		switch tc.name {
+		case "full":reference=msg
+		case "path":without=msg
+		case "timer":
+			if !bytes.Equal(msg,without) || !s.arqRx.lastAck.Equal(now) {
+				t.Fatal("Timer must consume the deadline and leave only lane bytes")
+			}
+			if !s.arqRx.OnSource(1) || !s.arqRx.NeedsSymAck(now) {
+				t.Fatal("Timer must preserve the closure event")
+			}
+		case "pad":
+			if len(msg)!=len(reference) || !bytes.HasSuffix(msg,without) {
+				t.Fatal("Pad changed length or lane bytes")
+			}
+		case "piggy","ignore","post":
+			if !bytes.Equal(msg,reference) {t.Fatal("unexpected receiver-side change")}
+		case "due","duepath","dueignore":
+			if !s.lanes[0].rxAckDirtyFlag.Load() {t.Fatal("early lane report was discarded")}
+			next:=s.appendPendingAcks(nil,MaxPlaintext,now.Add(maxAckDelay),true)
+			if len(next)==0 || s.lanes[0].rxAckDirtyFlag.Load() {t.Fatal("due lane not flushed")}
+		}
+	}
+}

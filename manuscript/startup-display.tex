@@ -1,0 +1,32 @@
+\begin{figure*}[t]
+\centering
+\fig{\textwidth}{startup}
+\caption{Remote host, medians across 24 transfers. Rows show
+cumulative ACK writes, aggregate rate target, UDP payload
+per 20\,ms and mean frames per forward queue including transit.
+Bands show the middle half of unmodified runs. Shading marks
+400--600\,ms.}
+\label{fig:startup}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{Controller test, 24 pairs per row. Early counts Timer
+writes before the first lane deadline. Lead is the remaining
+time in ms. A double cut means both groups applied the startup
+multiplier. Sent is UDP Mbit/s at
+400--600\,ms. Early, lead and rates are medians. P is Path,
+T is Timer. Interactions have simultaneous 95\% intervals.}
+\label{tab:startup}
+\small
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llrrrrrrrrr@{}}
+\toprule
+&&\multicolumn{2}{c}{Timer}&\multicolumn{2}{c}{Double cuts}&
+\multicolumn{2}{c}{Sent}&\multicolumn{3}{c}{Goodput change (\%)}\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}\cmidrule(l){9-11}
+Host & RTTs (ms) & Early & Lead & P & T & P & T & Normal & Omit & Interaction [CI]\\
+\midrule
+\tableinput{auto/startup}
+\bottomrule
+\end{tabular*}
+\end{table*}

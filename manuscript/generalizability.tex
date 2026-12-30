@@ -1,0 +1,56 @@
+\section{Generalizability and limitations}
+\label{sec:generalizability}
+
+\paragraph{Feedback timing beyond Eq.~\eqref{eq:factor}.}
+The 10.21\% and 4.45\% gains at 40/40\ms{} and the reversal
+at 40/240\ms{} stem from Rill/4's shared receiver scheduler
+and from how Eq.~\eqref{eq:factor} reacts to standing queues.
+However, that coupling is not confined to one update rule.
+Controllers that leave startup on round boundaries, delay
+increases or short-horizon rate and loss tests depend on how
+frequently and evenly ACKs return~\cite{allman,freq,freqdraft}.
+HyStart++~\cite{hystart} exits slow start when per-round RTT
+minima climb, and BBR Startup~\cite{bbr} exits after
+consecutive rounds without delivery growth. When a multipath
+or multi-layer receiver packs two feedback classes through one
+scheduler, as with packet and symbol ACKs in
+QUIC-FEC~\cite{symbolack,holzing} or nested transport and
+tunnel ACKs in multi-hop MASQUE~\cite{nested}, an auxiliary
+timer may advance or bunch congestion-control feedback even
+when it adds little delivery evidence.
+
+\paragraph{Transfer to other stacks.}
+Our measured percentages and delay thresholds do not carry
+over directly to MPTCP~\cite{mptcp}, Multipath
+QUIC~\cite{mprfc} or other congestion controllers. In MPTCP,
+connection-level Data ACKs also govern receive-window and
+buffer retention~\cite{architecture}, so suppressing them is
+not equivalent to our Path arm.
+
+Our method and design rule do transfer. Before a throughput
+shift is credited to redundant delivery reports or new ACK
+frames, record-level overlap (Eq.~\eqref{eq:account}) and a
+deadline-only arm (Timer) separate delivery evidence from
+scheduler timing. On the protocol side, auxiliary reliability
+reports belong on existing writes or per-path ACKs instead of
+standalone packets that shift congestion-control cadence.
+Startup-exit damping is better adjusted in the sender
+controller itself, not masked with earlier receiver timers.
+
+\paragraph{Operational scope.}
+Our recommendation of Piggy+Omit is restricted to managed
+deployments over independent links, where it reduced return
+traffic by about 15\% in 32\mib{} transfers without degrading
+post-startup rate. On a shared bottleneck against an incumbent
+Linux CUBIC flow, the four-lane overlay left CUBIC a median
+28.90\% share. Coexistence on shared access links requires an
+explicit rate budget or shared-bottleneck
+coupling~\cite{sbd}, since receiver ACK tuning alone does not
+enforce fairness. Our wide-area traces cover 4\mib{} transfers
+over a high-RTT route (226 and 243\ms{} medians) where 274 of
+279 runs stayed in startup. Longer wide-area flows and mobile
+wireless paths remain untested. Separately, although the
+optional 1-RTT interface departs from standard QUIC receipt
+tracking~\cite{quic}, parity with the standard DATAGRAM path
+in Section~\ref{sec:capacity} confirms that our findings do
+not rest on that shortcut.

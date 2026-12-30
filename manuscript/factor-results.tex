@@ -1,0 +1,43 @@
+\subsection{The two planned contrasts}
+
+All 1,728 remote and 1,152 guest transfers completed
+(Table~\ref{tab:hosts}). At 40/40\ms{}, Timer outperformed
+Path in 45 of 48 remote rounds. Goodput rose 10.21\% [8.31,
+12.13] remotely and 4.45\% [2.43, 6.54] on the guest. The
+remote Full/Timer estimate was $-0.54\%$ $[-2.67,1.63]$, with
+the interval inside the planned $\pm5\%$ band.
+
+\paragraph{Field occupancy and use.}
+On the remote host at 40/40\ms{}, reserving space (Pad/Timer)
+changed goodput by $+0.77\%$ $[-0.85,2.38]$. The estimates
+were $-1.29\%$ $[-2.94,0.38]$ for replacing padding with a
+report (Ignore/Pad) and $-0.02\%$ $[-1.78,1.70]$ for acting on
+it (Full/Ignore). With the field present, enabling the
+deadline (Full/Piggy) yielded $+8.54\%$ [6.78, 10.26]
+(interaction $-1.51\%$ $[-3.63,0.60]$).
+
+\paragraph{Traffic cost.}
+Timer formed 9.89\% more lane reports and offered 20.99\% more
+return frames than Path at 40/40\ms{}. Return bytes rose
+13.12\% [10.97, 15.34] without the field and another 2.05\%
+[0.04, 4.11] with it. Only the session deadline was due in a
+median of 77 checks per Timer transfer. Checks can recur
+before a write. Section~\ref{sec:startup} counts successful
+writes.
+
+\subsection{Higher delay on the second path}
+
+At all five longer RTTs, Timer offered more return frames
+and had lower estimated goodput than Path remotely.
+Forward drops varied in both directions (Fig.~\ref{fig:timing}c).
+At 40/60\ms{}, the pooled drop fraction fell from 4.71\% to
+4.45\%. At 40/160\ms{} it rose from 7.95\% to 8.23\%, with
+3.36 [1.01, 5.67] more repairs per thousand symbols.
+
+At 40/80\ms{}, adding the report to Timer reduced estimated
+goodput by 1.81\% remotely and 0.29\% on the guest. A post hoc
+check found no remote Full or Timer rates between 39.3 and
+40.1\mbps{}. Rates fell below this gap in 30 of 48 Full and 15
+of 48 Timer transfers. In each arm, A dropped more frames per
+transfer in the lower group. A shift between congestion
+regimes could explain this pattern.

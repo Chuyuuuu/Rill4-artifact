@@ -1,0 +1,92 @@
+{
+  "pilot": {
+    "seed": 483121,
+    "blocks": 1,
+    "mib": 4,
+    "cells": {
+      "b240": [
+        "path",
+        "timer"
+      ],
+      "even": [
+        "piggy",
+        "cap"
+      ]
+    }
+  },
+  "checklong": {
+    "seed": 830277,
+    "blocks": 1,
+    "mib": 32,
+    "cells": {
+      "far": [
+        "cap"
+      ],
+      "even": [
+        "full"
+      ]
+    }
+  },
+  "checkshare": {
+    "seed": 672316,
+    "blocks": 1,
+    "mib": 8,
+    "cells": {
+      "common": [
+        "tcp",
+        "full",
+        "cap"
+      ]
+    }
+  },
+  "split": {
+    "seed": 626641,
+    "blocks": 16,
+    "mib": 4,
+    "cells": {
+      "b240": [
+        "path",
+        "timer",
+        "full",
+        "cap"
+      ],
+      "even": [
+        "full",
+        "piggy",
+        "cap",
+        "fullcap"
+      ]
+    }
+  },
+  "long": {
+    "seed": 747117,
+    "blocks": 10,
+    "mib": 32,
+    "cells": {
+      "even": [
+        "full",
+        "piggy",
+        "cap"
+      ],
+      "far": [
+        "full",
+        "piggy",
+        "cap"
+      ]
+    }
+  },
+  "share": {
+    "seed": 519067,
+    "blocks": 10,
+    "mib": 16,
+    "cells": {
+      "common": [
+        "tcp",
+        "full",
+        "piggy",
+        "cap",
+        "budget"
+      ]
+    }
+  }
+}

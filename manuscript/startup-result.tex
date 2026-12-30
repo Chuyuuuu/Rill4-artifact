@@ -1,0 +1,41 @@
+\paragraph{Early ACKs and rate cuts.}
+We matched 57,217 ACK datagrams across 384 traced transfers.
+In 24 remote Timer transfers at 40/40\ms{} with normal
+control, 1,983 session-only checks led to 1,971 timed writes
+carrying lane reports. The 1,950 early writes carried 6,118
+reports. For each transfer we counted early writes and
+computed their median lead. Across transfers the medians
+were 80 and 4.38\ms{}, respectively
+(Table~\ref{tab:startup}). By 200\ms{}, Timer had sent a
+median of 39 ACK records versus 27 for Path
+(Fig.~\ref{fig:startup}a).
+
+Both policies filled the forward queues. Under Timer, 39 of 48
+groups exited early on loss at a median of 278\ms{}, with a
+median target of 25.56\mbps{}. Only two groups exited this way
+under Path. The other 46 reached Eq.~\eqref{eq:factor}. Their
+median queue delay rose from 15.46 to 45.75\ms{}. At a median
+of 325\ms{}, the multiplier cut the median capped rate from
+23.87 to 11.33\mbps{}. Both groups took the cut in 22 of 24
+Path transfers, a median of 2.63\ms{} apart, versus four Timer
+transfers. At 400--600\ms{}, Path submitted 27.0\mbps{} and
+Timer 48.6\mbps{}. Median forward occupancy was 24.7 and 70.8
+frames per path, respectively.
+
+\paragraph{Intervention.}
+We divided each round's normal Timer/Path ratio
+by its Omit ratio. Paired Student intervals on the logs use
+a Bonferroni correction for four tests. At 40/40\ms{}, Omit
+cut the remote gain from 11.76\% to 2.39\% and the guest gain
+from 11.03\% to 1.76\%. Remote time savings fell by 75.75\ms{}
+[56.78, 91.95]. At 40/60\ms{}, neither host saw a double cut
+and both interaction intervals included zero.
+
+\paragraph{Sensitivity to logging.}
+Compared with eight untraced control rounds, logging shifted
+Timer/Path at 40/40\ms{} by $+2.71\%$ $[-0.30,6.69]$ remotely
+and $-3.93\%$ $[-9.33,1.62]$ on the guest (pointwise). The two
+interaction estimates were $+9.15\%$ and $+9.10\%$.
+Excluding four flagged guest rounds left $+7.47\%$ [4.26,
+10.85]. At 40/60\ms{}, the $+4.52\%$ [1.84, 8.32] remote shift
+favors untraced runs for small effects.

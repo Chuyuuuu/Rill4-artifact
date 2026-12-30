@@ -1,0 +1,133 @@
+\subsection{Congestion control within a family}
+\label{sec:cc}
+
+A \texttt{PathAck} returns in-flight credit to the named lane.
+The sender processes all lane reports in the record before it
+tests for loss and updates each affected group once. Although
+\texttt{SymAck} supplies no rate sample, it can cancel a retry
+and its deadline can advance the group update.
+
+\paragraph{Measurements.}
+Let $\delta=12$\ms{}. A feedback round normally
+lasts $H=\max(2\delta,\max_i\tau_i)$. In drain or recovery we
+can shorten each smoothed RTT to the latest RTT, floored by
+that lane's minimum. Let $b$ be the group's smallest baseline
+RTT. The queue estimate $q$ is a pacing-weighted mean of
+per-lane minima during the round. A lane measures forward
+timestamp differences above a 45\,s minimum, falling back to
+RTT above its minimum. A constant clock offset cancels.
+
+For $D$ delivered and $L$ lost wire bytes, let $T$ be the
+maximum of the send span, the ACK span and the time needed to
+serve those bytes. Service time is
+\mbox{$S=\sum_j \mathrm{bytes}_j/r_j$}, using the group rate
+at each send. In continuous rounds, trimming overlap with the
+preceding send span cannot shorten the current span below the
+elapsed round time. Write $y=D/T$, $x=(D+L)/T$, $p=L/(D+L)$
+and $e=1/\sqrt{n}$ for $n$ packet decisions. Subscript 0
+denotes the preceding sample. A usable sample needs positive
+delivery and both spans of at least $\delta$. After an
+interruption, the sample also requires backlog and a send span
+of at most $2S$, though queuing above $\delta$ can force
+evaluation. Application limitation or low supply
+($2x<(D+L)/S$) cancels growth. If exactly one of these
+conditions holds, a standing queue can still reduce the rate
+$r$ to $\min(r,x)$.
+
+\paragraph{ACK credit.}
+For a backlogged group in startup with $q_0\leq\delta$, let
+$r_s$ exclude this round's provisional credit. As ACKs arrive,
+the sender raises the credit toward
+$\min\{r_s,(D-L)^+/H\}$, so it can add at most one bandwidth-delay
+product per round. Unusable rounds revoke this credit. Probes
+respect the configured ceiling and, once available, twice the
+peak delivered rate. After two idle horizons the sender clears
+the samples and credit but keeps the last confirmed rate.
+
+\paragraph{Loss exit before round end.}
+The sender coalesces adjacent decisions with the same submission
+time for the loss test. For $m$ such runs, put
+$u=1/\sqrt{m}$. On a usable, backlogged sample in startup it
+enters drain early when
+\[
+\begin{aligned}
+ p-p_0 &> u_0+u, & x &>x_0(1+e),\\
+ 2(y-y_0)&\le x-x_0, &
+ r_\ell&=\frac{\max(y,y_0)}{1-p_0}<r .
+\end{aligned}
+\]
+At most half the increase in wire rate reached the receiver.
+The target becomes $r_\ell$. The resolution terms are
+heuristics when losses correlate.
+
+\paragraph{Overload.}
+In every state, a short window closes after $\delta$ of ACKs,
+before either startup test. If both spans last at least
+$\delta$, loss satisfies $p_s>1/2+e_s$ and delivery satisfies
+$0<d_s<r$, the sender enters drain at $\min(r,(1+e_s)d_s')$.
+Here $d_s$ and round delivery $d$ use the longer of the
+respective spans. Set $a=\min(r,\max(y_*,d))$ for peak
+delivery $y_*$. If the round has more decisions than the short
+window, let $t$ be the longer span of that window and set
+$d_s'=d_s+(1-t/H)^+[\min(a(1-p_s),d)-d_s]^+$. Otherwise
+$d_s'=d_s$. The sender saves $a$ for recovery. Both early
+exits reset samples and exclude older sends from rate
+estimation.
+
+\paragraph{Cruise rate.}
+A queue is standing if $\min(q_0,q)>\delta$ and rising if
+$q>q_0+\delta$. Let $E=e+e_0$. Call growth proportional if
+$x>x_0(1+e)$, $y>y_0(1+e)$,
+$|p-p_0|\le E$ and the queue is neither rising nor standing.
+Then set the baseline loss $\rho$ to $\min(p,p_0)$. Start
+at zero and always clip to $p$. Excess loss means $p>\rho+e$.
+
+A peak $y>y_*(1+e)$ replaces $(y_*,x_*)$ with $(y,x)$.
+Otherwise lower $x_*$ to $x$ if $x<x_*$ and $y\ge y_*(1-e)$.
+Two rounds with excess loss, both below $y_*(1-e)$ and no
+delivery growth in the second, replace the peaks by the
+two componentwise maxima and save the old peak for recovery.
+The cruise rate is $c=\min(x_*,y_* /(1-\rho))$.
+
+\paragraph{Round boundary, in priority order.}
+With a standing queue, a new peak gives $\min(r_s,x)$.
+Otherwise the standing queue triggers drain at
+$r_c=\min(r,c,x)$. If it is also rising, the sender applies
+the factor $b/(b+q)$ in Eq.~\eqref{eq:factor}. Both families
+can incur this cut together.
+
+With excess loss and no new peak, a wire increase without
+delivery growth, $p-p_0>E$ or a rising queue triggers drain
+at $\min(r,(1+e)c,(1+e)y/(1-\rho))$. Otherwise hold on a
+rising queue or stale high load in drain
+($(D+L)/S>r(1+E)$). Growth here requires a factor above $1+e$.
+
+\paragraph{Probing.}
+Bound probes by $U=\min(C,2y,2y_*)$ with session ceiling $C$.
+Without excess loss, first recover toward a saved rate up to
+$U$ if this raises $r$. Recovery can reuse ACK credit up to
+the saved rate. On a growing new peak set
+$r\gets\min(U,\max(r,x(1+g)))$. Use $g=1$ initially and
+in startup when wire rate grows and $p-p_0\le E$. Otherwise
+clip $y/y_0-1$ to $[e,1]$. For proportional growth after
+startup without excess loss, clip $(y-y_0(1+e))/(x-x_0)$
+instead.
+
+With excess loss, no growth and $x>c(1+E)$, halve $g$ down to
+$e$ and cap $r$ at $c(1+g)$. After two rounds without a new
+peak, or below cruise without excess loss, probe from $x$ with
+$g=\min(1,E)$. Retain at least $\min(r,c)$ if loss is within
+budget, then apply $U$. Otherwise hold the rate. Group bounds
+are 64\,KiB/s and $\min(C,2y_*)$ once a peak exists.
+
+\paragraph{From groups to packets.}
+For $h=\max(\delta,\max_i\tau_i,b)$, established lanes split
+the residual group rate in proportion to
+$\max(1/16,(1-p_i)h/(h+q_i))$. A trial lane may send at most
+one 16-packet burst per $h$, a quarantined lane one probe. A
+measured lane with share $s_i$ and minimum RTT $b_i$ can have
+$\max(60{,}000,s_i(b_i+\delta))$ bytes in flight, subject to a
+separate credit bound during warm-up. Finally, a session
+ceiling $C$ scales each active UDP pacing share to
+$s_i\min(1,C/\sum_j s_j)$. It leaves the group estimates and
+the already computed in-flight limits intact.
